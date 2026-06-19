@@ -1,0 +1,25 @@
+# 默认忽略 .idea 整个文件夹
+.idea/
+
+# Python 相关
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+.env
+.venv
+*.log
+*.pot
+*.pyc
+test/
+temp_data/
+.workbuddy/
+
+# 其他常见忽略项
+.DS_Store
+*.db
+*.sqlite
+*.sqlite3
