@@ -1,0 +1,46 @@
+logging:
+  file:
+    enable: true
+    level: INFO
+    path: logs
+    rotation: "10 MB"
+    retention: "7 days"
+  console:
+    enable: true
+    level: INFO
+
+db_meta:
+  host: http://192.168.10.110
+  port: 13888
+  user: root
+  password: gaoyanzhi123
+  database: meta
+
+db_dw:
+  host: http://192.168.10.110
+  port: 13888
+  user: root
+  password: gaoyanzhi123
+  database: dw
+
+qdrant:
+  host: http://192.168.10.110
+  port: 6333
+  embedding_size: 1024
+
+embedding:
+  host: http://192.168.10.110
+  port: 8081
+  model: BAAI/bge-large-zh-v1.5
+
+
+es:
+  host: http://192.168.10.110
+  port: 9200
+  index_name: data_agent
+
+
+llm:
+  openai_api_base: https://api.siliconflow.cn/v1/
+  model_name: deepseek-ai/DeepSeek-V4-Pro
+  api_key: sk-tznsoeynvnyaltdtxbydjmziduqbhumndnyvdolgtegeswnu
