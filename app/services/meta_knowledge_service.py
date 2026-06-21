@@ -74,9 +74,10 @@ class MetaKnowledgeService:
             # 2.2 为指标信息建立向量索引
             await self._save_metric_infos_to_qdrant(metric_infos)
 
-    async def _save_table_infos_to_meta_db(self, tables: list[TableConfig]) ->list[ColumnInfoMySQL]:
+    async def _save_table_infos_to_meta_db(self, tables: list[TableConfig]) -> list[ColumnInfoMySQL]:
         '''
         存表信息和字段信息到meta数据库(table_info和column_info)
+        如果记录已存在则跳过插入，只从数据库读取
         :param tables:
         :return:
         '''
@@ -112,14 +113,53 @@ class MetaKnowledgeService:
                     table_id=table.name
                 )
                 column_infos.append(column_info_mysql)
-        # 保存表信息到数据库
-        # 显式 .begin() 会接管控制权
-        # async with .begin() 的模式是安全且推荐的——提交/回滚由上下文管理器自动处理，不会遗漏
-        async with self.meta_mysql_repo.session.begin():
-            await self.meta_mysql_repo.save_table_infos(table_infos)
-            await self.meta_mysql_repo.save_column_infos(column_infos)
 
-        return column_infos
+        # ========== 修改开始 ==========
+        # 1. 查询哪些表已存在
+        existing_table_ids = set()
+        async with self.meta_mysql_repo.session.begin():
+            for table_info in table_infos:
+                existing = await self.meta_mysql_repo.session.get(TableInfoMySQL, table_info.id)
+                if existing:
+                    existing_table_ids.add(table_info.id)
+
+        # 2. 只插入不存在的表
+        new_table_infos = [t for t in table_infos if t.id not in existing_table_ids]
+        if new_table_infos:
+            logger.info(f"发现 {len(new_table_infos)} 个新表需要插入MySQL")
+            async with self.meta_mysql_repo.session.begin():
+                await self.meta_mysql_repo.save_table_infos(new_table_infos)
+        else:
+            logger.info("所有表已存在，跳过表信息插入")
+
+        # 3. 查询哪些字段已存在
+        existing_column_ids = set()
+        async with self.meta_mysql_repo.session.begin():
+            for column_info in column_infos:
+                existing = await self.meta_mysql_repo.session.get(ColumnInfoMySQL, column_info.id)
+                if existing:
+                    existing_column_ids.add(column_info.id)
+
+        # 4. 只插入不存在的字段
+        new_column_infos = [c for c in column_infos if c.id not in existing_column_ids]
+        if new_column_infos:
+            logger.info(f"发现 {len(new_column_infos)} 个新字段需要插入MySQL")
+            async with self.meta_mysql_repo.session.begin():
+                await self.meta_mysql_repo.save_column_infos(new_column_infos)
+        else:
+            logger.info("所有字段已存在，跳过分字段信息插入")
+        # ========== 修改结束 ==========
+
+        # 5. 从数据库读取所有需要的字段信息（确保返回完整数据）
+        final_column_infos = []
+        async with self.meta_mysql_repo.session.begin():
+            for column_info in column_infos:
+                existing = await self.meta_mysql_repo.session.get(ColumnInfoMySQL, column_info.id)
+                if existing:
+                    final_column_infos.append(existing)
+
+        logger.info(f"从MySQL读取到 {len(final_column_infos)} 条column_info记录")
+        return final_column_infos
 
     async def _save_column_infos_to_qdrant(self, column_infos: list[ColumnInfoMySQL]):
         '''

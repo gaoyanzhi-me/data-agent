@@ -48,4 +48,4 @@ es:
 llm:
   openai_api_base: https://api.siliconflow.cn/v1/
   model_name: deepseek-ai/DeepSeek-V4-Pro
-  api_key: sk-tznsoeynvnyaltdtxbydjmziduqbhumndnyvdolgtegeswnu
+  api_key: sk-depfhywlobpllyzexmkwoaneoqysqlindqsujbhhcwrizaun

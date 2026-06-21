@@ -16,7 +16,7 @@ class MysqlClientManager:
         self.engin: Optional[AsyncEngine] = None
     # 获取连接字符串
     def _get_url(self):
-        return f"mysql+asyncmy://{self.config.user}:{self.config.password}@{self.config.host}/{self.config.database}?charset=utf8mb4"
+        return f"mysql+asyncmy://{self.config.user}:{self.config.password}@{self.config.host}:{self.config.port}/{self.config.database}?charset=utf8mb4"
     # 初始化
     def init(self):
         # 创建一个异步引擎
