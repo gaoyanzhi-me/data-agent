@@ -1,0 +1,39 @@
+2026-06-20 18:28:26.053 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:70 - 保存表信息到meta数据库成功
+2026-06-20 18:31:15.196 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:77 - 保存表信息到meta数据库成功
+2026-06-20 18:31:19.560 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:81 - 为字段信息建立向量索引成功
+2026-06-20 18:31:20.104 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:85 - 为字段取值建立全文索引成功
+2026-06-20 18:31:20.120 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:91 - 保存指标信息到meta数据库成功
+2026-06-20 18:34:40.996 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:77 - 保存表信息到meta数据库成功
+2026-06-20 18:34:44.693 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:81 - 为字段信息建立向量索引成功
+2026-06-20 18:34:45.127 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:85 - 为字段取值建立全文索引成功
+2026-06-20 18:34:45.142 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:91 - 保存指标信息到meta数据库成功
+2026-06-20 19:49:32.878 | ERROR    | request_id - 1 | __main__:build:48 - 构建元数据知识库出错: MetaKnowledgeService.__init__() got an unexpected keyword argument 'meta_mysql_repository'
+2026-06-20 19:51:58.242 | ERROR    | request_id - 1 | __main__:build:48 - 构建元数据知识库出错: MetaKnowledgeService.__init__() got an unexpected keyword argument 'meta_mysql_repository'
+2026-06-20 19:52:54.219 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:58 - 保存表信息到meta数据库成功
+2026-06-20 19:52:58.605 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:62 - 为字段信息建立向量索引成功
+2026-06-20 19:52:59.141 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:66 - 为字段取值建立全文索引成功
+2026-06-20 19:52:59.159 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:72 - 保存指标信息到meta数据库成功
+2026-06-21 16:56:22.972 | ERROR    | request_id - 1 | __main__:build:48 - 构建元数据知识库出错: (asyncmy.errors.OperationalError) (1044, "Access denied for user 'atguigu'@'%' to database 'dw2'")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2026-06-21 16:57:24.351 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:58 - 保存表信息到meta数据库成功
+2026-06-21 16:57:29.722 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:62 - 为字段信息建立向量索引成功
+2026-06-21 16:57:29.801 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:66 - 为字段取值建立全文索引成功
+2026-06-21 16:57:29.810 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:72 - 保存指标信息到meta数据库成功
+2026-06-21 19:00:30.173 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:58 - 保存表信息到meta数据库成功
+2026-06-21 19:00:33.729 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:62 - 为字段信息建立向量索引成功
+2026-06-21 19:00:34.072 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:66 - 为字段取值建立全文索引成功
+2026-06-21 19:00:34.087 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:72 - 保存指标信息到meta数据库成功
+2026-06-21 19:18:40.547 | ERROR    | request_id - 1 | __main__:build:48 - 构建元数据知识库出错: (asyncmy.errors.OperationalError) (1049, "Unknown database 'dw'")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2026-06-21 19:21:00.920 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:58 - 保存表信息到meta数据库成功
+2026-06-21 19:21:04.448 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:62 - 为字段信息建立向量索引成功
+2026-06-21 19:21:04.833 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:66 - 为字段取值建立全文索引成功
+2026-06-21 19:21:04.852 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:72 - 保存指标信息到meta数据库成功
+2026-06-21 19:49:04.149 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:58 - 保存表信息到meta数据库成功
+2026-06-21 19:49:07.727 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:62 - 为字段信息建立向量索引成功
+2026-06-21 19:49:08.390 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:66 - 为字段取值建立全文索引成功
+2026-06-21 19:49:08.420 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:72 - 保存指标信息到meta数据库成功
+2026-06-21 20:12:14.957 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:58 - 保存表信息到meta数据库成功
+2026-06-21 20:12:18.458 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:62 - 为字段信息建立向量索引成功
+2026-06-21 20:12:19.037 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:66 - 为字段取值建立全文索引成功
+2026-06-21 20:12:19.051 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:72 - 保存指标信息到meta数据库成功
