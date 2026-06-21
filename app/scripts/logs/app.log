@@ -37,3 +37,5 @@
 2026-06-21 20:12:18.458 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:62 - 为字段信息建立向量索引成功
 2026-06-21 20:12:19.037 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:66 - 为字段取值建立全文索引成功
 2026-06-21 20:12:19.051 | INFO     | request_id - 1 | app.services.meta_knowledge_service:build:72 - 保存指标信息到meta数据库成功
+2026-06-21 21:45:51.300 | ERROR    | request_id - 1 | __main__:build:48 - 构建元数据知识库出错: (asyncmy.errors.OperationalError) (2003, "Can't connect to MySQL server on '192.168.10.110' ([WinError 1225] 远程计算机拒绝网络连接。)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
