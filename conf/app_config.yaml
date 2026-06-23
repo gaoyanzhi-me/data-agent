@@ -1,3 +1,4 @@
+# 日志配置
 logging:
   file:
     enable: true
@@ -9,38 +10,42 @@ logging:
     enable: true
     level: INFO
 
+# 数据库meta的配置
 db_meta:
-  host: http://192.168.10.110
+  host: 192.168.10.110
   port: 13888
   user: root
   password: gaoyanzhi123
   database: meta
 
+# 数据库dw的配置
 db_dw:
-  host: http://192.168.10.110
+  host: 192.168.10.110
   port: 13888
   user: root
   password: gaoyanzhi123
   database: dw
 
+# qdrant的配置
 qdrant:
-  host: http://192.168.10.110
+  host: 192.168.10.110
   port: 6333
   embedding_size: 1024
 
+# embedding的配置
 embedding:
-  host: http://192.168.10.110
+  host: 192.168.10.110
   port: 8081
   model: BAAI/bge-large-zh-v1.5
 
-
+# es的配置
 es:
-  host: http://192.168.10.110
+  host: 192.168.10.110
   port: 9200
   index_name: data_agent
 
-
+# llm的配置
 llm:
   openai_api_base: https://api.siliconflow.cn/v1/
   model_name: deepseek-ai/DeepSeek-V4-Pro
-  api_key: sk-tznsoeynvnyaltdtxbydjmziduqbhumndnyvdolgtegeswnu
+  api_key: sk-depfhywlobpllyzexmkwoaneoqysqlindqsujbhhcwrizaun
