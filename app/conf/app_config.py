@@ -75,7 +75,6 @@ class AppConfig:
     llm: LLMConfig
 
 
-config_file = Path(__file__).parents[2] / 'conf' / 'app_config.yaml'
-context = OmegaConf.load(config_file)
-schema = OmegaConf.structured(AppConfig)
-app_config: AppConfig = OmegaConf.to_object(OmegaConf.merge(schema, context))
+_config_file = Path(__file__).parents[2] / 'conf' / 'app_config.yaml'
+_context = OmegaConf.load(_config_file)
+app_config: AppConfig = OmegaConf.to_object(OmegaConf.merge(AppConfig, _context))
