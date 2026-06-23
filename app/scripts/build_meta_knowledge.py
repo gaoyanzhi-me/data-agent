@@ -4,7 +4,7 @@ from app.clients.embedding_client_manager import embedding_manager
 from app.clients.es_client_manager import es_client_manager
 from app.clients.mysql_client_manager import mysql_client_manager_meta, mysql_client_manager_dw
 from app.clients.qdrant_client_manager import qdrant_client_manager
-from app.conf.app_config import app_config
+from app.conf.meta_config import meta_config
 from app.repositories.es.value_es_repository import ValueESRepository
 from app.repositories.mysql.dw_mysql_repository import DwMySQLRepository
 from app.repositories.mysql.meta_mysql_repository import MetaMysqlRepository
@@ -23,10 +23,8 @@ async def build():
 
     try:
         # 创建session对象
-        async with (
-            mysql_client_manager_dw.session_factory as dw_session,
-            mysql_client_manager_meta.session_factory as meta_session
-        ):
+        async with (mysql_client_manager_dw.session_factory as dw_session,
+                    mysql_client_manager_meta.session_factory as meta_session):
             # 创建持久层对象
             meta_mysql_repository = MetaMysqlRepository(meta_session)
             dw_mysql_repository = DwMySQLRepository(dw_session)
@@ -43,7 +41,7 @@ async def build():
                 embedding_client=embedding_manager.client,
             )
             # 启动构建元数据知识库的业务流程
-            await meta_knowledge_service.build(app_config.db_meta)
+            await meta_knowledge_service.build(meta_config)
     except Exception as e:
         logger.error(f"构建元数据知识库出错: {str(e)}")
         raise e
