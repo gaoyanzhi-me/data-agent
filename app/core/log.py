@@ -1,12 +1,11 @@
-import asyncio
 import sys
 from Lib import uuid
 from pathlib import Path
 
-from app.core.context import request_id_ctx_var
 from loguru import logger
 
 from app.conf.app_config import app_config
+from app.core.context import _req_id_context_var
 
 # 配置日志格式
 log_format = (
@@ -29,7 +28,7 @@ def inject_request_id(record):
     try:
         # 尝试从上下文变量中获取当前请求的 request_id
         # 上下文变量适配异步/多请求场景，可保证不同请求的 request_id 互不干扰
-        request_id = request_id_ctx_var.get()
+        request_id = _req_id_context_var.get()
     except Exception as e:
         # 若获取失败（如上下文变量未初始化、无有效值等异常），生成 UUID4 作为兜底的唯一标识
         # 避免因 request_id 获取失败导致日志记录异常
@@ -64,40 +63,3 @@ if app_config.logging.file.enable:
         retention=app_config.logging.file.retention,  # 日志文件保留时长
         encoding="utf-8"  # 日志文件编码格式
     )
-
-
-
-
-
-
-if __name__ == '__main__':
-    async def graph(request: str):
-        # 获取ID值
-        id = request_id_ctx_var.get()
-        # 输出结果
-        logger.info(id)
-
-
-    async def test1():
-        # 接收到请求
-        request_id_ctx_var.set("111111111")
-
-        # 模拟处理
-        await asyncio.sleep(1)
-        await graph("request-1")
-
-
-    async def test2():
-        # 接收到请求
-        request_id_ctx_var.set("2222222222")
-
-        # 模拟处理
-        await asyncio.sleep(1)
-        await graph("request-2")
-
-
-    async def main():
-        await asyncio.gather(test1(), test2())
-
-
-    asyncio.run(main())
