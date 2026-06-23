@@ -1,8 +1,6 @@
-import asyncio
 from typing import Optional
 
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine, AsyncEngine, async_sessionmaker, AsyncSession
+from sqlalchemy.ext.asyncio import create_async_engine, AsyncEngine, async_sessionmaker
 
 from app.conf.app_config import app_config, DBConfig
 
@@ -57,27 +55,3 @@ class MysqlClientManager:
 
 mysql_client_manager_dw = MysqlClientManager(app_config.db_dw)
 mysql_client_manager_meta = MysqlClientManager(app_config.db_meta)
-
-if __name__ == "__main__":
-
-    async def test():
-        # 初始化dw客户端对象
-        mysql_client_manager_dw.init()
-
-        # 创建异步会话
-        async with mysql_client_manager_dw.session_factory() as session:
-            session: AsyncSession  # 声明类型方便后续使用
-
-            # 执行查询sql
-            sql = "select * from dim_customer limit 2"
-            result = await session.execute(text(sql))
-
-            rows = result.fetchall()  # 所回 [val, val, val]  val是第一列值
-            for row in rows:
-                print(row)
-
-        # 释放资源
-        await mysql_client_manager_dw.close()
-
-
-    asyncio.run(test())
