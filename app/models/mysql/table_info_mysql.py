@@ -3,6 +3,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.mysql.base import Base
 
+
 class TableInfoMySQL(Base):
     __tablename__ = "table_info"
 

@@ -1,12 +1,12 @@
 import asyncio
 import sys
+from Lib import uuid
 from pathlib import Path
 
-from Lib import uuid
+from app.core.context import request_id_ctx_var
 from loguru import logger
 
 from app.conf.app_config import app_config
-from app.core.context import request_id_ctx_var
 
 # 配置日志格式
 log_format = (
