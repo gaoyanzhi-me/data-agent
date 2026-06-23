@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 
 from langchain_huggingface import HuggingFaceEndpointEmbeddings
@@ -16,6 +17,7 @@ from app.repositories.mysql.dw_mysql_repository import DwMySQLRepository
 from app.repositories.mysql.meta_mysql_repository import MetaMysqlRepository
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
 from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
+from app.scripts.build_meta_knowledge import build
 
 """
 构建元数据知识库的业务类
@@ -328,3 +330,6 @@ class MetaKnowledgeService:
             relevant_columns=metric_info.relevant_columns,
             alias=metric_info.alias
         )
+
+if __name__ == "__main__":
+    asyncio.run(build())
