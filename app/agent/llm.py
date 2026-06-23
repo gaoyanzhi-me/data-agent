@@ -15,5 +15,5 @@ llm = init_chat_model(
 )
 
 if __name__ == '__main__':
-    for chunk in llm.stream("你还?，你是什么模型？"):
+    for chunk in llm.stream("你好，你是什么模型？"):
         print(chunk.text, end="", flush=True)
