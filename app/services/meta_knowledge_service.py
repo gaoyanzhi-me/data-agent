@@ -12,19 +12,20 @@ from app.models.mysql.table_info_mysql import TableInfoMySQL
 from app.models.qdrant.column_info_qdrant import ColumnInfoQdrant
 from app.models.qdrant.metric_info_qdrant import MetricInfoQdrant
 from app.repositories.es.value_es_repository import ValueESRepository
-from app.repositories.mysql.dw_mysql_repository import DWMysqlRepository
+from app.repositories.mysql.dw_mysql_repository import DwMySQLRepository
 from app.repositories.mysql.meta_mysql_repository import MetaMysqlRepository
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
 from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
 
-
 """
 构建元数据知识库的业务类
 """
+
+
 class MetaKnowledgeService:
 
     def __init__(self,
-                 dw_mysql_repo: DWMysqlRepository,
+                 dw_mysql_repo: DwMySQLRepository,
                  meta_mysql_repo: MetaMysqlRepository,
                  column_qdrant_repo: ColumnQdrantRepository,
                  value_es_repo: ValueESRepository,
@@ -67,7 +68,7 @@ class MetaKnowledgeService:
             # 2.2 为指标信息建立向量索引
             await self._save_metric_infos_to_qdrant(metric_infos)
 
-    async def _save_table_infos_to_meta_db(self, tables: list[TableConfig]) ->list[ColumnInfoMySQL]:
+    async def _save_table_infos_to_meta_db(self, tables: list[TableConfig]) -> list[ColumnInfoMySQL]:
         '''
         存表信息和字段信息到meta数据库(table_info和column_info)
         :param tables:
@@ -170,7 +171,7 @@ class MetaKnowledgeService:
         await self.column_qdrant_repo.upsert_column_embeddings(ids, embeddings, payloads)
 
     @staticmethod
-    def _convert_column_info_from_mysql_to_qdrant(column_info: ColumnInfoMySQL) ->ColumnInfoQdrant:
+    def _convert_column_info_from_mysql_to_qdrant(column_info: ColumnInfoMySQL) -> ColumnInfoQdrant:
         """
         根据字段信息对象生成字段信息的qdrant对象
         """
@@ -213,7 +214,7 @@ class MetaKnowledgeService:
             if sync:
                 # 根据字段查询字段所属取值
                 value_list: list[str] = await self.dw_mysql_repo.get_column_values(column_info.table_id,
-                                                                                         column_info.name, 10000)
+                                                                                   column_info.name, 10000)
                 # 封装全文索引字段取值数据
                 for value_info in value_list:
                     # 封装值对象
@@ -267,7 +268,7 @@ class MetaKnowledgeService:
 
         return metric_infos
 
-    async def _save_metric_infos_to_qdrant(self, metric_infos:list[MetricInfoMySQL]):
+    async def _save_metric_infos_to_qdrant(self, metric_infos: list[MetricInfoMySQL]):
         """
         为指标信息建立向量索引
         :param metric_infos:
