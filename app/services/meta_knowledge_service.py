@@ -130,22 +130,22 @@ class MetaKnowledgeService:
         points: list[dict] = []
         # 遍历存储所有字段的列表
         for column_info in column_infos:
-            # name
+            # name — 使用确定性ID以支持 upsert（已存在则更新向量）
             points.append({
-                "id": uuid.uuid4(),
+                "id": f"{column_info.id}_name",
                 "embedding_text": column_info.name,
                 "payload": MetaKnowledgeService._convert_column_info_from_mysql_to_qdrant(column_info)
             })
             # description
             points.append({
-                "id": uuid.uuid4(),
+                "id": f"{column_info.id}_desc",
                 "embedding_text": column_info.description,
                 "payload": MetaKnowledgeService._convert_column_info_from_mysql_to_qdrant(column_info)
             })
             # alias
-            for alia in column_info.alias:
+            for idx, alia in enumerate(column_info.alias):
                 points.append({
-                    "id": uuid.uuid4(),
+                    "id": f"{column_info.id}_alias_{idx}",
                     "embedding_text": alia,
                     "payload": MetaKnowledgeService._convert_column_info_from_mysql_to_qdrant(column_info)
                 })
@@ -277,21 +277,22 @@ class MetaKnowledgeService:
         await self.metric_qdrant_repo.ensure_collection()
         points = []
         for metric_info in metric_infos:
+            # name — 使用确定性ID以支持 upsert（已存在则更新向量）
             points.append({
-                "id": uuid.uuid4(),
+                "id": f"{metric_info.id}_name",
                 "embedding_text": metric_info.name,
                 "payload": self._convert_metric_info_from_mysql_to_qdrant(metric_info)
             })
             # description
             points.append({
-                "id": uuid.uuid4(),
+                "id": f"{metric_info.id}_desc",
                 "embedding_text": metric_info.description,
                 "payload": self._convert_metric_info_from_mysql_to_qdrant(metric_info)
             })
             # alias
-            for alia in metric_info.alias:
+            for idx, alia in enumerate(metric_info.alias):
                 points.append({
-                    "id": uuid.uuid4(),
+                    "id": f"{metric_info.id}_alias_{idx}",
                     "embedding_text": alia,
                     "payload": self._convert_metric_info_from_mysql_to_qdrant(metric_info)
                 })

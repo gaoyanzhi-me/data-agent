@@ -15,19 +15,12 @@ class ColumnQdrantRepository:
         确保存储字段向量的集合存在
         :return:
         """
-        # if not await self.client.collection_exists(collection_name=self.collection_name):
-        #     await self.client.create_collection(
-        #         collection_name=self.collection_name,
-        #         vectors_config=models.VectorParams(size=app_config.qdrant.embedding_size,
-        #                                            distance=models.Distance.COSINE),
-        #     )
-        # 方便测试：如果存在先删除， 测试成功后换成上面的版本
-        if await self.client.collection_exists(collection_name=self.collection_name):
-            await self.client.delete_collection(collection_name=self.collection_name)
-        await self.client.create_collection(
-            collection_name=self.collection_name,
-            vectors_config=models.VectorParams(size=app_config.qdrant.embedding_size, distance=models.Distance.COSINE),
-        )
+        if not await self.client.collection_exists(collection_name=self.collection_name):
+            await self.client.create_collection(
+                collection_name=self.collection_name,
+                vectors_config=models.VectorParams(size=app_config.qdrant.embedding_size,
+                                                   distance=models.Distance.COSINE),
+            )
 
     async def upsert_column_embeddings(self, ids: list[str], embeddings: list[list[float]],
                                        payloads: list[ColumnInfoQdrant], batch_size: int = 10):

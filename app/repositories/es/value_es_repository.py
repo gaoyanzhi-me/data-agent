@@ -26,16 +26,14 @@ class ValueESRepository:
 
     async def ensure_index(self):
         """
-        确保字段值存储集合存在
+        确保字段值存储集合存在（不存在才创建）
         :return:
         """
-        # 方便测试：如果存在先删除， 测试成功后换成上面的版
-        if await self.client.indices.exists(index=self.es_index_name):
-            await self.client.indices.delete(index=self.es_index_name)
-        await self.client.indices.create(
-            index=self.es_index_name,
-            mappings=self.es_index_mappings
-        )
+        if not await self.client.indices.exists(index=self.es_index_name):
+            await self.client.indices.create(
+                index=self.es_index_name,
+                mappings=self.es_index_mappings
+            )
 
     async def upsert_values(self, value_infos: list[ValueInfoEs], batch_size: int = 20):
         """
@@ -50,7 +48,8 @@ class ValueESRepository:
             for value_info in batch_value_infos:
                 operations.append({
                     "index": {
-                        "_index": self.es_index_name
+                        "_index": self.es_index_name,
+                        "_id": value_info.id
                     }
                 })
                 operations.append(value_info)

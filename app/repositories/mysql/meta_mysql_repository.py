@@ -13,20 +13,24 @@ class MetaMysqlRepository:
         self.session = session
 
     async def save_table_infos(self, table_infos: list[TableInfoMySQL]):
-        """向table_info表中插入多条数据"""
-        self.session.add_all(table_infos)
+        """向table_info表中保存数据（已存在则更新，不存在则新增）"""
+        for info in table_infos:
+            await self.session.merge(info)
 
     async def save_column_infos(self, column_infos: list[ColumnInfoMySQL]):
-        """向column_info表中插入多条数据"""
-        self.session.add_all(column_infos)
+        """向column_info表中保存数据（已存在则更新，不存在则新增）"""
+        for info in column_infos:
+            await self.session.merge(info)
 
     async def save_metric_infos(self, metric_infos: list[MetricInfoMySQL]):
-        """向metric_info表中插入多条数据"""
-        self.session.add_all(metric_infos)
+        """向metric_info表中保存数据（已存在则更新，不存在则新增）"""
+        for info in metric_infos:
+            await self.session.merge(info)
 
     async def save_column_metric_infos(self, column_metric_infos: list[ColumnMetricMySQL]):
-        """向column_metric表中插入多条数据"""
-        self.session.add_all(column_metric_infos)
+        """向column_metric表中保存数据（已存在则更新，不存在则新增）"""
+        for info in column_metric_infos:
+            await self.session.merge(info)
 
     async def get_column_info_by_id(self, id: str) -> ColumnInfoMySQL:
         """
