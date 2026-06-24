@@ -14,6 +14,7 @@ class ColumnInfoState(TypedDict):
     description: str
     alias: list[str]
 
+
 # 表信息封装实体
 class TableInfoState(TypedDict):
     name: str
@@ -40,15 +41,16 @@ class DBInfoState(TypedDict):
     version: str
     dialect: str
 
+
 class DataAgentState(TypedDict):
     error: str
     query: str
-    keywords:list[str]
-    recall_columns:list[ColumnInfoQdrant]
-    recall_metric:list[MetricInfoQdrant]
-    recall_values:list[ValueInfoEs]
-    table_infos:list[TableInfoState]
-    metric_infos:list[MetricInfoState]
+    keywords: list[str]
+    recall_columns: list[ColumnInfoQdrant]
+    recall_metric: list[MetricInfoQdrant]
+    recall_values: list[ValueInfoEs]
+    table_infos: list[TableInfoState]
+    metric_infos: list[MetricInfoState]
     date_info: DateInfoState
     db_info: DBInfoState
-    sql:str
+    sql: str
