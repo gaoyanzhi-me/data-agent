@@ -1,3 +1,5 @@
+import asyncio
+
 from loguru import logger
 
 from app.clients.embedding_client_manager import embedding_manager
@@ -23,8 +25,8 @@ async def build():
 
     try:
         # 创建session对象
-        async with (mysql_client_manager_dw.session_factory as dw_session,
-                    mysql_client_manager_meta.session_factory as meta_session):
+        async with (mysql_client_manager_dw.session_factory() as dw_session,
+                    mysql_client_manager_meta.session_factory() as meta_session):
             # 创建持久层对象
             meta_mysql_repository = MetaMysqlRepository(meta_session)
             dw_mysql_repository = DwMySQLRepository(dw_session)
@@ -52,3 +54,7 @@ async def build():
         await qdrant_client_manager.close()
         await es_client_manager.close()
         await embedding_manager.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(build())
