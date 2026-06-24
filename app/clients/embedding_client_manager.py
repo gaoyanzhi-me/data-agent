@@ -1,34 +1,37 @@
 from typing import Optional
 
-import aiohttp
+from langchain_huggingface import HuggingFaceEndpointEmbeddings
 
-from app.conf.app_config import app_config, EmbeddingConfig
+from app.conf.app_config import EmbeddingConfig, app_config
 
 
 class EmbeddingClientManager:
     """本地 TGI (Text Generation Inference) 端点 embedding 客户端"""
 
     def __init__(self, config: EmbeddingConfig):
-        self.client: Optional[aiohttp.ClientSession] = None
         self.config = config
+        self.client: Optional[HuggingFaceEndpointEmbeddings] = None
 
-    def _get_url(self):
+    def _get_url(self) -> str:
         return f"http://{self.config.host}:{self.config.port}"
 
     def init(self):
-        self.client = aiohttp.ClientSession()
+        self.client = HuggingFaceEndpointEmbeddings(model=self._get_url())
 
     async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
-        """调用 TGI /embed 接口，返回向量列表"""
-        url = f"{self._get_url()}/embed"
-        async with self.client.post(url, json={"inputs": texts}) as resp:
-            resp.raise_for_status()
-            return await resp.json()
+        """异步批量向量化，透传给底层 HuggingFaceEndpointEmbeddings"""
+        if not texts:
+            return []
+        return await self.client.aembed_documents(texts)
+
+    async def aembed_query(self, text: str) -> list[float]:
+        """异步单文本向量化"""
+        embeddings = await self.aembed_documents([text])
+        return embeddings[0]
 
     async def close(self):
-        if self.client:
-            await self.client.close()
-            self.client = None
+        """HuggingFaceEndpointEmbeddings 无需显式释放，保留接口一致性"""
+        pass
 
 
 embedding_manager = EmbeddingClientManager(app_config.embedding)
