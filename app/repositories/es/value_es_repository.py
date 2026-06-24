@@ -49,7 +49,7 @@ class ValueESRepository:
                 operations.append({
                     "index": {
                         "_index": self.es_index_name,
-                        "_id": value_info.id
+                        "_id": value_info.get("id")
                     }
                 })
                 operations.append(value_info)
