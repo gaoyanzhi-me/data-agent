@@ -73,41 +73,42 @@ class DwMySQLRepository:
         :return: 字段 {"字段名":"字段类型"}
         """
         # 定义sql
-        sql = f"show columns from {table_name}"
-        # 执行sql
-        result = await self.session.execute(text(sql))
-
-        # 获取结果，组装数据
-        return {row.Field: row.Type for row in result.all()}
+        sql = text("""
+                   SELECT COLUMN_NAME, DATA_TYPE
+                   FROM INFORMATION_SCHEMA.COLUMNS
+                   WHERE TABLE_SCHEMA = DATABASE()
+                     AND TABLE_NAME = :table_name
+                   """)
+        result = await self.session.execute(sql, {"table_name": table_name})
+        return {row.COLUMN_NAME: row.DATA_TYPE for row in result.all()}
 
 
 if __name__ == "__main__":
-    async def test1():
-        mysql_client_manager_dw.init()
-        async with mysql_client_manager_dw.session_factory() as session:
-            repository = DwMySQLRepository(session)
-            res = await repository.get_column_values("dim_customer", "customer_name")
-            print(res)
-        await mysql_client_manager_dw.close()
-
-
-    async def test2():
-        mysql_client_manager_dw.init()
-        async with mysql_client_manager_dw.session_factory() as session:
-            repository = DwMySQLRepository(session)
-            res = await repository.get_table_first_column("dim_customer")
-            print(res)
-        await mysql_client_manager_dw.close()
-
-
-    # async def test3():
+    # async def test1():
     #     mysql_client_manager_dw.init()
     #     async with mysql_client_manager_dw.session_factory() as session:
     #         repository = DwMySQLRepository(session)
-    #         res = await repository.get_column_types("dim_customer")
+    #         res = await repository.get_column_values("dim_customer", "customer_name")
+    #         print(res)
+    #     await mysql_client_manager_dw.close()
+    #
+    #
+    # async def test2():
+    #     mysql_client_manager_dw.init()
+    #     async with mysql_client_manager_dw.session_factory() as session:
+    #         repository = DwMySQLRepository(session)
+    #         res = await repository.get_table_first_column("dim_customer")
     #         print(res)
     #     await mysql_client_manager_dw.close()
 
-    asyncio.run(test1())
+    async def test3():
+        mysql_client_manager_dw.init()
+        async with mysql_client_manager_dw.session_factory() as session:
+            repository = DwMySQLRepository(session)
+            res = await repository.get_column_types("dim_customer")
+            print(res)
+        await mysql_client_manager_dw.close()
+
+    # asyncio.run(test1())
     # asyncio.run(test2())
-    # asyncio.run(test3())
+    asyncio.run(test3())
