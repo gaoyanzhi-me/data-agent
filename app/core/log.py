@@ -1,5 +1,5 @@
 import sys
-from Lib import uuid
+import uuid
 from pathlib import Path
 
 from loguru import logger
@@ -25,16 +25,13 @@ def inject_request_id(record):
     Args:
         record: Loguru 的日志记录对象，包含日志的所有上下文信息（如时间、级别、extra 等）
     """
+    # 确保 extra 中始终有 request_id，防止格式化时 KeyError
+    record["extra"].setdefault("request_id", str(uuid.uuid4()))
     try:
-        # 尝试从上下文变量中获取当前请求的 request_id
-        # 上下文变量适配异步/多请求场景，可保证不同请求的 request_id 互不干扰
         request_id = _req_id_context_var.get()
-    except Exception as e:
-        # 若获取失败（如上下文变量未初始化、无有效值等异常），生成 UUID4 作为兜底的唯一标识
-        # 避免因 request_id 获取失败导致日志记录异常
-        request_id = uuid.uuid4()
-    # 将 request_id 存入日志记录的 extra 字段，供日志格式中 {extra[request_id]} 调用
-    record["extra"]["request_id"] = request_id
+        record["extra"]["request_id"] = str(request_id)
+    except Exception:
+        pass  # 上下文变量获取失败时保留已设置的默认值
 
 
 # 移除Loguru默认的控制台输出（避免重复输出日志）

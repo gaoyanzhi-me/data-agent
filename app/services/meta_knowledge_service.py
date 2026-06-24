@@ -1,5 +1,4 @@
-from langchain_huggingface import HuggingFaceEndpointEmbeddings
-
+from app.clients.embedding_client_manager import EmbeddingClientManager
 from app.conf.meta_config import MetaConfig, TableConfig, MetricConfig
 from app.core.log import logger
 from app.models.es.value_info_es import ValueInfoEs
@@ -28,14 +27,14 @@ class MetaKnowledgeService:
                  column_qdrant_repo: ColumnQdrantRepository,
                  value_es_repo: ValueESRepository,
                  metric_qdrant_repo: MetricQdrantRepository,
-                 embedding_client: HuggingFaceEndpointEmbeddings
+                 embedding_manager: EmbeddingClientManager
                  ):
         self.dw_mysql_repo = dw_mysql_repo
         self.meta_mysql_repo = meta_mysql_repo
         self.column_qdrant_repo = column_qdrant_repo
         self.value_es_repo = value_es_repo
         self.metric_qdrant_repo = metric_qdrant_repo
-        self.embedding_client = embedding_client
+        self.embedding_manager = embedding_manager
 
     async def build(self, config: MetaConfig):
         '''
@@ -156,7 +155,7 @@ class MetaKnowledgeService:
             # 获取批次文本
             batch_embedding_texts = embedding_texts[i:i + batch_size]
             # 转换向量 list[list[float]]
-            batch_embedding = await self.embedding_client.aembed_documents(batch_embedding_texts)
+            batch_embedding = await self.embedding_manager.aembed_documents(batch_embedding_texts)
             # 加入向量列表
             embeddings.extend(batch_embedding)
         # 获取所有id
@@ -299,7 +298,7 @@ class MetaKnowledgeService:
             # 获取批次文本
             batch_embedding_texts = embedding_texts[i:i + batch_size]
             # 转换向量 list[list[float]]
-            batch_embedding = await self.embedding_client.aembed_documents(batch_embedding_texts)
+            batch_embedding = await self.embedding_manager.aembed_documents(batch_embedding_texts)
             # 加入向量列表
             embeddings.extend(batch_embedding)
 

@@ -40,7 +40,7 @@ async def build():
                 column_qdrant_repo=column_qdrant_repository,
                 value_es_repo=value_es_repository,
                 metric_qdrant_repo=metric_qdrant_repository,
-                embedding_client=embedding_manager.client,
+                embedding_manager=embedding_manager,
             )
             # 启动构建元数据知识库的业务流程
             await meta_knowledge_service.build(meta_config)
