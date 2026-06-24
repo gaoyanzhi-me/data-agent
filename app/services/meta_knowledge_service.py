@@ -155,7 +155,7 @@ class MetaKnowledgeService:
             # 获取批次文本
             batch_embedding_texts = embedding_texts[i:i + batch_size]
             # 转换向量 list[list[float]]
-            batch_embedding = await self.embedding_manager.aembed_documents(batch_embedding_texts)
+            batch_embedding = await self.embedding_manager.batch_vectorization(batch_embedding_texts)
             # 加入向量列表
             embeddings.extend(batch_embedding)
         # 获取所有id
@@ -298,7 +298,7 @@ class MetaKnowledgeService:
             # 获取批次文本
             batch_embedding_texts = embedding_texts[i:i + batch_size]
             # 转换向量 list[list[float]]
-            batch_embedding = await self.embedding_manager.aembed_documents(batch_embedding_texts)
+            batch_embedding = await self.embedding_manager.batch_vectorization(batch_embedding_texts)
             # 加入向量列表
             embeddings.extend(batch_embedding)
 

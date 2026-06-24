@@ -19,20 +19,16 @@ class EmbeddingClientManager:
     def init(self):
         self.client = HuggingFaceEndpointEmbeddings(model=self._get_url())
 
-    async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
+    async def batch_vectorization(self, texts: list[str]) -> list[list[float]]:
         """异步批量向量化，透传给底层 HuggingFaceEndpointEmbeddings"""
         if not texts:
             return []
         return await self.client.aembed_documents(texts)
 
-    async def aembed_query(self, text: str) -> list[float]:
+    async def vectorization(self, text: str) -> list[float]:
         """异步单文本向量化"""
-        embeddings = await self.aembed_documents([text])
+        embeddings = await self.batch_vectorization([text])
         return embeddings[0]
-
-    async def close(self):
-        """HuggingFaceEndpointEmbeddings 无需显式释放，保留接口一致性"""
-        pass
 
 
 embedding_manager = EmbeddingClientManager(app_config.embedding)
@@ -42,8 +38,10 @@ if __name__ == "__main__":
         # 初始化客户端对象
         embedding_manager.init()
         # 对文本进行向量嵌入，返回向量
-        result =await embedding_manager.aembed_documents(["hello world"])
+        result = await embedding_manager.batch_vectorization(["hello world"])
         # 输出向量和向量长度
         print(result)
         print(len(result))
+
+
     asyncio.run(test())
