@@ -13,6 +13,7 @@ from app.repositories.mysql.dw_mysql_repository import DwMySQLRepository
 from app.repositories.mysql.meta_mysql_repository import MetaMysqlRepository
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
 from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
+from app.utils.uuid_util import get_confirm_uuid
 
 """
 构建元数据知识库的业务类
@@ -126,21 +127,24 @@ class MetaKnowledgeService:
         for column_info in column_infos:
             payload = MetaKnowledgeService._convert_column_info_from_mysql_to_qdrant(column_info)
             # name — 使用确定性ID以支持 upsert（已存在则更新向量）
+            name_id = get_confirm_uuid(f"{column_info.id}_name")
             points.append({
-                "id": f"{column_info.id}_name",
+                "id": name_id,
                 "embedding_text": column_info.name,
                 "payload": payload
             })
-            # description
+            # description — 使用确定性ID以支持 upsert
+            desc_id = get_confirm_uuid(f"{column_info.id}_desc")
             points.append({
-                "id": f"{column_info.id}_desc",
+                "id": desc_id,
                 "embedding_text": column_info.description,
                 "payload": payload
             })
-            # alias
+            # alias — 使用确定性ID以支持 upsert
             for idx, alia in enumerate(column_info.alias):
+                alias_id = get_confirm_uuid(f"{column_info.id}_alias_{idx}")
                 points.append({
-                    "id": f"{column_info.id}_alias_{idx}",
+                    "id": alias_id,
                     "embedding_text": alia,
                     "payload": payload
                 })
@@ -268,23 +272,26 @@ class MetaKnowledgeService:
         await self.metric_qdrant_repo.ensure_collection()
         points = []
         for metric_info in metric_infos:
-            # name — 使用确定性ID以支持 upsert（已存在则更新向量）
             payload = self._convert_metric_info_from_mysql_to_qdrant(metric_info)
+            # name — 使用确定性ID以支持 upsert（已存在则更新向量）
+            name_id = get_confirm_uuid(f"{metric_info.id}_name")
             points.append({
-                "id": f"{metric_info.id}_name",
+                "id": name_id,
                 "embedding_text": metric_info.name,
                 "payload": payload
             })
-            # description
+            # description — 使用确定性ID以支持 upsert
+            desc_id = get_confirm_uuid(f"{metric_info.id}_desc")
             points.append({
-                "id": f"{metric_info.id}_desc",
+                "id": desc_id,
                 "embedding_text": metric_info.description,
                 "payload": payload
             })
-            # alias
+            # alias — 使用确定性ID以支持 upsert
             for idx, alia in enumerate(metric_info.alias):
+                alias_id = get_confirm_uuid(f"{metric_info.id}_alias_{idx}")
                 points.append({
-                    "id": f"{metric_info.id}_alias_{idx}",
+                    "id": alias_id,
                     "embedding_text": alia,
                     "payload": payload
                 })
@@ -320,5 +327,3 @@ class MetaKnowledgeService:
             relevant_columns=metric_info.relevant_columns,
             alias=metric_info.alias
         )
-
-
