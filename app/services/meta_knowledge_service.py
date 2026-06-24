@@ -118,14 +118,9 @@ class MetaKnowledgeService:
         return column_infos
 
     async def _save_column_infos_to_qdrant(self, column_infos: list[ColumnInfoMySQL]):
-        '''
-        为字段信息建立向量索引
-        :param column_infos:
-        :return:
-        '''
         """
-                为字段信息建立向量索引
-                """
+        为字段信息建立向量索引
+        """
         # 确保存储字段的向量集合存在
         await self.column_qdrant_repo.ensure_collection()
         # 定义列表收集封装数据
@@ -330,6 +325,7 @@ class MetaKnowledgeService:
             relevant_columns=metric_info.relevant_columns,
             alias=metric_info.alias
         )
+
 
 if __name__ == "__main__":
     asyncio.run(build())
