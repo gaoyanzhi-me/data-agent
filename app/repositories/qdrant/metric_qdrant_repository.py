@@ -9,7 +9,7 @@ class MetricQdrantRepository:
     对指标信息进行qdrant向量化操作的持久层类
     """
     # 定义字段存储集合名称
-    collection_name: str = "data-agent_metric2"
+    collection_name: str = "data-agent_metric"
 
     def __init__(self, client: AsyncQdrantClient):
         self.client = client
