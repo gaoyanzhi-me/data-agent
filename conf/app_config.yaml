@@ -37,6 +37,7 @@ embedding:
   host: 192.168.10.110
   port: 8081
   model: BAAI/bge-large-zh-v1.5
+  bitch_size: 5
 
 # es的配置
 es:

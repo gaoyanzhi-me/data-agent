@@ -48,6 +48,7 @@ class EmbeddingConfig:
     host: str
     port: int
     model: str
+    bitch_size: int
 
 
 @dataclass

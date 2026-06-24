@@ -14,6 +14,7 @@ from app.repositories.mysql.meta_mysql_repository import MetaMysqlRepository
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
 from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
 from app.utils.uuid_util import get_confirm_uuid
+from app.conf.app_config import app_config
 
 """
 构建元数据知识库的业务类
@@ -151,7 +152,7 @@ class MetaKnowledgeService:
         # 获取所有向量文本
         embedding_texts = [point["embedding_text"] for point in points]
         # 定义批次
-        batch_size = 20
+        batch_size = app_config.embedding.bitch_size
         # 定义向量列表
         embeddings: list[list[float]] = []
         # 遍历所有文本呢
@@ -297,7 +298,7 @@ class MetaKnowledgeService:
                 })
         embedding_texts: list[str] = [point["embedding_text"] for point in points]
         # 定义批次
-        batch_size = 20
+        batch_size = app_config.embedding.bitch_size
         # 定义向量列表
         embeddings: list[list[float]] = []
         # 遍历所有文本呢

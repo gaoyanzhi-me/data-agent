@@ -32,16 +32,3 @@ class EmbeddingClientManager:
 
 
 embedding_manager = EmbeddingClientManager(app_config.embedding)
-
-if __name__ == "__main__":
-    async def test():
-        # 初始化客户端对象
-        embedding_manager.init()
-        # 对文本进行向量嵌入，返回向量
-        result = await embedding_manager.batch_vectorization(["hello world"])
-        # 输出向量和向量长度
-        print(result)
-        print(len(result))
-
-
-    asyncio.run(test())
