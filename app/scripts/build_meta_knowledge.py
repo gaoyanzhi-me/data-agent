@@ -53,7 +53,6 @@ async def build():
         await mysql_client_manager_dw.close()
         await qdrant_client_manager.close()
         await es_client_manager.close()
-        await embedding_manager.close()
 
 
 if __name__ == "__main__":
