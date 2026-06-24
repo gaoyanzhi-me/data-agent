@@ -1,5 +1,4 @@
 import asyncio
-import uuid
 
 from langchain_huggingface import HuggingFaceEndpointEmbeddings
 
@@ -274,23 +273,24 @@ class MetaKnowledgeService:
         points = []
         for metric_info in metric_infos:
             # name — 使用确定性ID以支持 upsert（已存在则更新向量）
+            payload = self._convert_metric_info_from_mysql_to_qdrant(metric_info)
             points.append({
                 "id": f"{metric_info.id}_name",
                 "embedding_text": metric_info.name,
-                "payload": self._convert_metric_info_from_mysql_to_qdrant(metric_info)
+                "payload": payload
             })
             # description
             points.append({
                 "id": f"{metric_info.id}_desc",
                 "embedding_text": metric_info.description,
-                "payload": self._convert_metric_info_from_mysql_to_qdrant(metric_info)
+                "payload": payload
             })
             # alias
             for idx, alia in enumerate(metric_info.alias):
                 points.append({
                     "id": f"{metric_info.id}_alias_{idx}",
                     "embedding_text": alia,
-                    "payload": self._convert_metric_info_from_mysql_to_qdrant(metric_info)
+                    "payload": payload
                 })
         embedding_texts: list[str] = [point["embedding_text"] for point in points]
         # 定义批次
