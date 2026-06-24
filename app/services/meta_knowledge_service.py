@@ -95,14 +95,16 @@ class MetaKnowledgeService:
             # 遍历当前表中关联的字段列表
             for column in table.columns:
                 # 根据表和字段查询字段取值
-                column_values: list[str] = await self.dw_mysql_repo.get_column_values(table.name, column.name)
+                column_values: list[dict[str, str]] = await self.dw_mysql_repo.get_column_values(table.name,
+                                                                                                 column.name)
+                values_list: list[str] = [item["value"] for item in column_values]
                 # 封装字段对象信息
                 column_info_mysql = ColumnInfoMySQL(
                     id=f"{table.name}.{column.name}",
                     name=column.name,
                     type=column_types[column.name],
                     role=column.role,
-                    examples=column_values,
+                    examples=values_list,
                     description=column.description,
                     alias=column.alias,
                     table_id=table.name
@@ -127,24 +129,25 @@ class MetaKnowledgeService:
         points: list[dict] = []
         # 遍历存储所有字段的列表
         for column_info in column_infos:
+            payload = MetaKnowledgeService._convert_column_info_from_mysql_to_qdrant(column_info)
             # name — 使用确定性ID以支持 upsert（已存在则更新向量）
             points.append({
                 "id": f"{column_info.id}_name",
                 "embedding_text": column_info.name,
-                "payload": MetaKnowledgeService._convert_column_info_from_mysql_to_qdrant(column_info)
+                "payload": payload
             })
             # description
             points.append({
                 "id": f"{column_info.id}_desc",
                 "embedding_text": column_info.description,
-                "payload": MetaKnowledgeService._convert_column_info_from_mysql_to_qdrant(column_info)
+                "payload": payload
             })
             # alias
             for idx, alia in enumerate(column_info.alias):
                 points.append({
                     "id": f"{column_info.id}_alias_{idx}",
                     "embedding_text": alia,
-                    "payload": MetaKnowledgeService._convert_column_info_from_mysql_to_qdrant(column_info)
+                    "payload": payload
                 })
         # 获取所有向量文本
         embedding_texts = [point["embedding_text"] for point in points]
@@ -184,15 +187,9 @@ class MetaKnowledgeService:
         )
 
     async def _save_value_infos_to_es(self, tables: list[TableConfig], column_infos: list[ColumnInfoMySQL]):
-        '''
-        为字段取值建立全文索引
-        :param tables:
-        :param column_infos:
-        :return:
-        '''
         """
-                为字段取值建立全文索引
-                """
+        为字段取值建立全文索引
+        """
         # 确保存储的索引存在
         await self.value_es_repo.ensure_index()
         # 定义字段接收数据
@@ -210,14 +207,16 @@ class MetaKnowledgeService:
             # 判断当前字段是否需要建立索引
             if sync:
                 # 根据字段查询字段所属取值
-                value_list: list[str] = await self.dw_mysql_repo.get_column_values(column_info.table_id,
-                                                                                   column_info.name, 10000)
+                value_list: list[dict[str, str]] = await self.dw_mysql_repo.get_column_values(column_info.table_id,
+                                                                                              column_info.name, 10000)
                 # 封装全文索引字段取值数据
                 for value_info in value_list:
+                    row_id = value_info.get("row_id")
+                    value = value_info.get("value")
                     # 封装值对象
                     value_info_es = ValueInfoEs(
-                        id=f"{column_info.id}.{value_info}",
-                        value=value_info,
+                        id=f"{column_info.id}.{row_id}",
+                        value=value,
                         type=column_info.type,
                         column_id=column_info.id,
                         column_name=column_info.name,
