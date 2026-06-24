@@ -6,7 +6,7 @@ class ValueESRepository:
     """
     es全文搜索操作的持久层类: 对字段取值进行保存和全文检索
     """
-    es_index_name = "data-agent_values2"
+    es_index_name = "data-agent_values"
 
     es_index_mappings = {
         "dynamic": False,
