@@ -1,3 +1,4 @@
+import asyncio
 import json
 from typing import List
 
@@ -7,7 +8,7 @@ from langgraph.runtime import Runtime
 from app.agent.base import QueryBaseNode
 from app.agent.context import DataAgentContext
 from app.agent.exceptions import StateFieldError, LLMError
-from app.agent.state import DataAgentState
+from app.agent.state import DataAgentState, get_default_query_state
 from app.clients.ai_clients import AIClients
 from app.core.log import logger
 from app.prompt.extract_keywords_prompt import EXTRACT_KEYWORDS_SYSTEM, EXTRACT_KEYWORDS_USER
@@ -111,3 +112,16 @@ class ExtractKeywordsNode(QueryBaseNode):
         """去重、去空、补充原始查询。"""
         keywords = list(set(keywords + [query]))
         return [str(k).strip() for k in keywords if k]
+
+
+if __name__ == "__main__":
+    async def _test():
+        state = get_default_query_state()
+        state["query"] = "查询一下2025年销售额前三的地区"
+        runtime = Runtime[DataAgentContext]()
+        node = ExtractKeywordsNode()
+        result = await node(state, runtime)
+        print(json.dumps(result, indent=4, ensure_ascii=False))
+
+
+    asyncio.run(_test())
