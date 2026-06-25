@@ -8,4 +8,4 @@ def load_prompt(name:str):
 
 
 if __name__ == '__main__':
-    print(load_prompt("extend_keywords_for_column_recall"))
+    print(load_prompt("extract_keywords"))
