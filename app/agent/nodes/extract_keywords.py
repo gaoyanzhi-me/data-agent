@@ -16,7 +16,7 @@ from app.prompt.query_prompt import EXTRACT_KEYWORDS_SYSTEM, EXTRACT_KEYWORDS_US
 class ExtractKeywordsNode(QueryBaseNode):
     name = "extract_keywords"
 
-    def process(self, state: DataAgentState, runtime: Runtime[DataAgentContext]) -> DataAgentState:
+    async def process(self, state: DataAgentState, runtime: Runtime[DataAgentContext]) -> DataAgentState:
         # 获取流对象
         self.log_step("Step1", "推送当前进度 -> 提取关键字")
         writer = runtime.stream_writer
@@ -25,7 +25,7 @@ class ExtractKeywordsNode(QueryBaseNode):
         # 2.校验参数
         query = self._validate_state_params(state)
         # 3.提取关键字
-        keywords = self._extract_keywords(query)
+        keywords = await self._extract_keywords(query)
         # 4.更新状态
         state["keywords"] = keywords
         logger.info(f"提取关键字成功：{keywords}")
@@ -42,7 +42,7 @@ class ExtractKeywordsNode(QueryBaseNode):
             )
         return query
 
-    def _extract_keywords(self, query: str) -> List[str]:
+    async def _extract_keywords(self, query: str) -> List[str]:
         self.log_step("Step3", "提取关键字")
         # 1. 获取 llm 客户端（JSON 模式）
         try:
@@ -59,7 +59,7 @@ class ExtractKeywordsNode(QueryBaseNode):
         system_prompt = EXTRACT_KEYWORDS_SYSTEM
         # 3. 调用 LLM 进行关键字提取
         try:
-            llm_response = llm_client.invoke([
+            llm_response = await llm_client.ainvoke([
                 SystemMessage(content=system_prompt),
                 HumanMessage(content=user_prompt)
             ])

@@ -32,14 +32,15 @@ class QueryBaseNode(ABC):
     def __init__(self):
         pass
 
-    def __call__(self, state: T) -> T:
-        """节点执行入口。
+    async def __call__(self, state: T, runtime: Runtime[DataAgentContext]) -> T:
+        """节点执行入口（异步）。
 
         LangGraph 调用节点时会调用此方法。
         提供统一的日志输出、任务追踪和异常处理。
 
         Args:
             state: 图状态字典。
+            runtime: LangGraph 运行时上下文。
 
         Returns:
             更新后的状态字典。
@@ -52,7 +53,7 @@ class QueryBaseNode(ABC):
             # 2. 执行节点
             start_time = time.time()
 
-            result = self.process(state)
+            result = await self.process(state, runtime)
 
             # 3. 执行节点成功
             end_time = time.time()
@@ -68,13 +69,14 @@ class QueryBaseNode(ABC):
             )
 
     @abstractmethod
-    def process(self, state: T, runtime: Runtime[DataAgentContext]) -> T:
-        """节点核心处理逻辑。
+    async def process(self, state: T, runtime: Runtime[DataAgentContext]) -> T:
+        """节点核心处理逻辑（异步）。
 
         子类必须实现此方法。
 
         Args:
             state: 图状态字典。
+            runtime: LangGraph 运行时上下文。
 
         Returns:
             更新后的状态字典。
