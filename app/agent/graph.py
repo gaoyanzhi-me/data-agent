@@ -4,7 +4,7 @@ from app.agent.context import DataAgentContext
 from app.agent.nodes.add_extra_context import add_extra_context
 from app.agent.nodes.correct_sql import correct_sql
 from app.agent.nodes.execute_sql import execute_sql
-from app.agent.nodes.extract_keywords import extract_keywords
+from app.agent.nodes.extract_keywords import ExtractKeywordsNode
 from app.agent.nodes.filter_metric import filter_metric
 from app.agent.nodes.filter_table import filter_table
 from app.agent.nodes.generate_sql import generate_sql
@@ -28,7 +28,7 @@ def create_query_graph() -> StateGraph:
     graph = StateGraph(state_schema=DataAgentState, context_schema=DataAgentContext)
 
     # 添加节点
-    graph.add_node("extract_keywords", extract_keywords)
+    graph.add_node("extract_keywords", ExtractKeywordsNode())
     graph.add_node("recall_column", recall_column)
     graph.add_node("recall_value", recall_value)
     graph.add_node("recall_metric", recall_metric)
