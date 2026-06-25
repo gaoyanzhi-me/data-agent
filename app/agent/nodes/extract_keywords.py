@@ -10,7 +10,7 @@ from app.agent.exceptions import StateFieldError, LLMError
 from app.agent.state import DataAgentState
 from app.clients.ai_clients import AIClients
 from app.core.log import logger
-from app.prompt.query_prompt import EXTRACT_KEYWORDS_SYSTEM, EXTRACT_KEYWORDS_USER
+from app.prompt.extract_keywords_prompt import EXTRACT_KEYWORDS_SYSTEM, EXTRACT_KEYWORDS_USER
 
 
 class ExtractKeywordsNode(QueryBaseNode):
