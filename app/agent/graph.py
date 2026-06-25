@@ -9,7 +9,7 @@ from app.agent.nodes.filter_metric import filter_metric
 from app.agent.nodes.filter_table import filter_table
 from app.agent.nodes.generate_sql import generate_sql
 from app.agent.nodes.merge_retrieved_info import merge_retrieved_info
-from app.agent.nodes.recall_column import recall_column
+from app.agent.nodes.recall_column import RecallColumnNode
 from app.agent.nodes.recall_metric import recall_metric
 from app.agent.nodes.recall_value import recall_value
 from app.agent.nodes.validate_sql import validate_sql
@@ -29,7 +29,7 @@ def create_query_graph() -> StateGraph:
 
     # 添加节点
     graph.add_node("extract_keywords", ExtractKeywordsNode())
-    graph.add_node("recall_column", recall_column)
+    graph.add_node("recall_column", RecallColumnNode())
     graph.add_node("recall_value", recall_value)
     graph.add_node("recall_metric", recall_metric)
     graph.add_node("merge_retrieved_info", merge_retrieved_info)

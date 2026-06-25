@@ -52,3 +52,17 @@ class ColumnQdrantRepository:
                 collection_name=self.collection_name,
                 points=points
             )
+
+    async def search(self, embedding: list[float], score_threshold: float = 0.6, limit: int = 5) -> list[
+        ColumnInfoQdrant]:
+
+        # 使用qdrant客户端对象查询指定向量的匹配结果
+        results = await self.client.query_points(
+            collection_name=self.collection_name,
+            query=embedding,
+            score_threshold=score_threshold,
+            limit=limit
+        )
+
+        # 解析获取pointStruct的payload负载结果
+        return [point.payload for point in results.points]
