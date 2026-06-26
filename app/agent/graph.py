@@ -2,7 +2,7 @@ from langgraph.graph import StateGraph, START, END
 
 from app.agent.context import DataAgentContext
 from app.agent.nodes.add_extra_context import AddExtraContextNode
-from app.agent.nodes.correct_sql import correct_sql
+from app.agent.nodes.correct_sql import CorrectSqlNode
 from app.agent.nodes.execute_sql import execute_sql
 from app.agent.nodes.extract_keywords import ExtractKeywordsNode
 from app.agent.nodes.filter_metric import FilterMetricNode
@@ -38,7 +38,7 @@ def create_query_graph() -> StateGraph:
     graph.add_node("add_extra_context_node", AddExtraContextNode())
     graph.add_node("generate_sql_node", GenerateSqlNode())
     graph.add_node("validate_sql_node", ValidateSqlNode())
-    graph.add_node("correct_sql_node", correct_sql)
+    graph.add_node("correct_sql_node", CorrectSqlNode())
     graph.add_node("execute_sql_node", execute_sql)
 
     # 添加边 - 第一部分：并行召回
