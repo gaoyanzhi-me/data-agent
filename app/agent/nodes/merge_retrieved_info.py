@@ -162,8 +162,6 @@ class MergeRetrievedInfoNode(QueryBaseNode):
 
         return table_infos
 
-    # ── 静态转换方法 ──────────────────────────────────────────
-
     @staticmethod
     def _convert_column_info_from_qdrant_to_state(column: ColumnInfoQdrant) -> ColumnInfoState:
         return ColumnInfoState(
