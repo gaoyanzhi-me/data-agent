@@ -12,7 +12,7 @@ from app.agent.nodes.merge_retrieved_info import MergeRetrievedInfoNode
 from app.agent.nodes.recall_column import RecallColumnNode
 from app.agent.nodes.recall_metric import RecallMetricNode
 from app.agent.nodes.recall_value import RecallValueNode
-from app.agent.nodes.validate_sql import validate_sql
+from app.agent.nodes.validate_sql import ValidateSqlNode
 from app.agent.state import DataAgentState
 
 
@@ -37,7 +37,7 @@ def create_query_graph() -> StateGraph:
     graph.add_node("filter_metric_node", FilterMetricNode())
     graph.add_node("add_extra_context_node", AddExtraContextNode())
     graph.add_node("generate_sql_node", GenerateSqlNode())
-    graph.add_node("validate_sql_node", validate_sql)
+    graph.add_node("validate_sql_node", ValidateSqlNode())
     graph.add_node("correct_sql_node", correct_sql)
     graph.add_node("execute_sql_node", execute_sql)
 

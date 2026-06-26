@@ -95,3 +95,9 @@ class DwMySQLRepository:
         # 查询数据方言
         dialect = self.session.get_bind().dialect.name
         return {"version": version, "dialect": dialect}
+
+    async def validate_sql(self, sql: str):
+        """
+        使用explain 关键字校验sql
+        """
+        await  self.session.execute(text(f"explain {sql}"))
