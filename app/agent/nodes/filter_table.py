@@ -1,3 +1,4 @@
+import json
 from typing import List, Dict
 
 from langchain_core.messages import SystemMessage, HumanMessage
@@ -159,7 +160,6 @@ class FilterTableNode(QueryBaseNode):
 
 if __name__ == "__main__":
     import asyncio
-    import json
     from app.agent.context import DataAgentContext
     from app.agent.state import TableInfoState
 
