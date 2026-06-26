@@ -101,3 +101,12 @@ class DwMySQLRepository:
         使用explain 关键字校验sql
         """
         await  self.session.execute(text(f"explain {sql}"))
+
+    async def execute_sql(self, sql):
+        """
+        执行最终的sql语句，获取结果
+        :param sql:
+        :return:
+        """
+        result = await self.session.execute(text(sql))
+        return [dict(row) for row in result.mappings().all()]
