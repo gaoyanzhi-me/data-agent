@@ -83,7 +83,7 @@ FILTER_TABLE_INFO_SYSTEM = """你是一名查询规划专家，负责在"已召�
 {"dim_region": ["region_id", "region_name"], "dim_date": ["date_id"]}
 """
 
-FILTER_TABLE_INFO_USER = """用户问题：{user_question}
+FILTER_TABLE_INFO_USER = """用户问题关键词：{keywords}
 
 候选表及字段信息：
 {table_infos}"""
