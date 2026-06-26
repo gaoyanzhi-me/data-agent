@@ -4,7 +4,7 @@
 """
 
 import copy
-from typing import TypedDict
+from typing import TypedDict, Optional
 
 from app.models.es.value_info_es import ValueInfoEs
 from app.models.qdrant.column_info_qdrant import ColumnInfoQdrant
@@ -37,12 +37,14 @@ class MetricInfoState(TypedDict):
     alias: list[str]
 
 
+# 时间信息封装实体
 class DateInfoState(TypedDict):
     date: str
     weekday: str
     quarter: str
 
 
+# 数据库信息封装实体
 class DBInfoState(TypedDict):
     version: str
     dialect: str

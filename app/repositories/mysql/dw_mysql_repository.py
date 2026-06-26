@@ -82,33 +82,16 @@ class DwMySQLRepository:
         result = await self.session.execute(sql, {"table_name": table_name})
         return {row.COLUMN_NAME: row.DATA_TYPE for row in result.all()}
 
+    async def get_db_info(self):
+        """
+        查询数据库环境信息，版本、方言
+        :return:
+        """
+        # 查询数据版本
+        result = await self.session.execute(text("select version()"))
+        # 解析结果
+        version = result.scalar()
 
-if __name__ == "__main__":
-    # async def test1():
-    #     mysql_client_manager_dw.init()
-    #     async with mysql_client_manager_dw.session_factory() as session:
-    #         repository = DwMySQLRepository(session)
-    #         res = await repository.get_column_values("dim_customer", "customer_name")
-    #         print(res)
-    #     await mysql_client_manager_dw.close()
-    #
-    #
-    # async def test2():
-    #     mysql_client_manager_dw.init()
-    #     async with mysql_client_manager_dw.session_factory() as session:
-    #         repository = DwMySQLRepository(session)
-    #         res = await repository.get_table_first_column("dim_customer")
-    #         print(res)
-    #     await mysql_client_manager_dw.close()
-
-    async def test3():
-        mysql_client_manager_dw.init()
-        async with mysql_client_manager_dw.session_factory() as session:
-            repository = DwMySQLRepository(session)
-            res = await repository.get_column_types("dim_customer")
-            print(res)
-        await mysql_client_manager_dw.close()
-
-    # asyncio.run(test1())
-    # asyncio.run(test2())
-    asyncio.run(test3())
+        # 查询数据方言
+        dialect = self.session.get_bind().dialect.name
+        return {"version": version, "dialect": dialect}

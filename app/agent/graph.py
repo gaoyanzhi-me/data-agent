@@ -5,8 +5,8 @@ from app.agent.nodes.add_extra_context import add_extra_context
 from app.agent.nodes.correct_sql import correct_sql
 from app.agent.nodes.execute_sql import execute_sql
 from app.agent.nodes.extract_keywords import ExtractKeywordsNode
-from app.agent.nodes.filter_metric import filter_metric
-from app.agent.nodes.filter_table import filter_table
+from app.agent.nodes.filter_metric import FilterMetricNode
+from app.agent.nodes.filter_table import FilterTableNode
 from app.agent.nodes.generate_sql import generate_sql
 from app.agent.nodes.merge_retrieved_info import MergeRetrievedInfoNode
 from app.agent.nodes.recall_column import RecallColumnNode
@@ -33,8 +33,8 @@ def create_query_graph() -> StateGraph:
     graph.add_node("recall_value", RecallValueNode())
     graph.add_node("recall_metric", RecallMetricNode())
     graph.add_node("merge_retrieved_info", MergeRetrievedInfoNode())
-    graph.add_node("filter_table", filter_table)
-    graph.add_node("filter_metric", filter_metric)
+    graph.add_node("filter_table", FilterTableNode())
+    graph.add_node("filter_metric", FilterMetricNode())
     graph.add_node("add_extra_context", add_extra_context)
     graph.add_node("generate_sql", generate_sql)
     graph.add_node("validate_sql", validate_sql)
