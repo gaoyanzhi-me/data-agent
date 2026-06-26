@@ -28,49 +28,49 @@ def create_query_graph() -> StateGraph:
     graph = StateGraph(state_schema=DataAgentState, context_schema=DataAgentContext)
 
     # 添加节点
-    graph.add_node("extract_keywords", ExtractKeywordsNode())
-    graph.add_node("recall_column", RecallColumnNode())
-    graph.add_node("recall_value", RecallValueNode())
-    graph.add_node("recall_metric", RecallMetricNode())
-    graph.add_node("merge_retrieved_info", MergeRetrievedInfoNode())
-    graph.add_node("filter_table", FilterTableNode())
-    graph.add_node("filter_metric", FilterMetricNode())
-    graph.add_node("add_extra_context", AddExtraContextNode())
-    graph.add_node("generate_sql", GenerateSqlNode())
-    graph.add_node("validate_sql", validate_sql)
-    graph.add_node("correct_sql", correct_sql)
-    graph.add_node("execute_sql", execute_sql)
+    graph.add_node("extract_keywords_node", ExtractKeywordsNode())
+    graph.add_node("recall_column_node", RecallColumnNode())
+    graph.add_node("recall_value_node", RecallValueNode())
+    graph.add_node("recall_metric_node", RecallMetricNode())
+    graph.add_node("merge_retrieved_info_node", MergeRetrievedInfoNode())
+    graph.add_node("filter_table_node", FilterTableNode())
+    graph.add_node("filter_metric_node", FilterMetricNode())
+    graph.add_node("add_extra_context_node", AddExtraContextNode())
+    graph.add_node("generate_sql_node", GenerateSqlNode())
+    graph.add_node("validate_sql_node", validate_sql)
+    graph.add_node("correct_sql_node", correct_sql)
+    graph.add_node("execute_sql_node", execute_sql)
 
     # 添加边 - 第一部分：并行召回
-    graph.add_edge(START, "extract_keywords")
+    graph.add_edge(START, "extract_keywords_node")
 
-    # 直接从 extract_keywords 分叉，实现并行
-    graph.add_edge("extract_keywords", "recall_column")
-    graph.add_edge("extract_keywords", "recall_value")
-    graph.add_edge("extract_keywords", "recall_metric")
+    # 直接从 extract_keywords_node 分叉，实现并行
+    graph.add_edge("extract_keywords_node", "recall_column_node")
+    graph.add_edge("extract_keywords_node", "recall_value_node")
+    graph.add_edge("extract_keywords_node", "recall_metric_node")
 
-    # 直接汇聚到 merge_retrieved_info
-    graph.add_edge("recall_column", "merge_retrieved_info")
-    graph.add_edge("recall_value", "merge_retrieved_info")
-    graph.add_edge("recall_metric", "merge_retrieved_info")
+    # 直接汇聚到 merge_retrieved_info_node
+    graph.add_edge("recall_column_node", "merge_retrieved_info_node")
+    graph.add_edge("recall_value_node", "merge_retrieved_info_node")
+    graph.add_edge("recall_metric_node", "merge_retrieved_info_node")
 
     # 第二部分：并行过滤
-    graph.add_edge("merge_retrieved_info", "filter_table")
-    graph.add_edge("merge_retrieved_info", "filter_metric")
+    graph.add_edge("merge_retrieved_info_node", "filter_table_node")
+    graph.add_edge("merge_retrieved_info_node", "filter_metric_node")
 
-    # 直接汇聚到 add_extra_context
-    graph.add_edge("filter_table", "add_extra_context")
-    graph.add_edge("filter_metric", "add_extra_context")
+    # 直接汇聚到 add_extra_context_node
+    graph.add_edge("filter_table_node", "add_extra_context_node")
+    graph.add_edge("filter_metric_node", "add_extra_context_node")
 
     # 后续流程
-    graph.add_edge("add_extra_context", "generate_sql")
-    graph.add_edge("generate_sql", "validate_sql")
+    graph.add_edge("add_extra_context_node", "generate_sql_node")
+    graph.add_edge("generate_sql_node", "validate_sql_node")
 
-    graph.add_conditional_edges("validate_sql", my_router, {
-        True: "correct_sql",
-        False: "execute_sql"
+    graph.add_conditional_edges("validate_sql_node", my_router, {
+        True: "correct_sql_node",
+        False: "execute_sql_node"
     })
-    graph.add_edge("correct_sql", "execute_sql")
-    graph.add_edge("execute_sql", END)
+    graph.add_edge("correct_sql_node", "execute_sql_node")
+    graph.add_edge("execute_sql_node", END)
 
     return graph.compile()
