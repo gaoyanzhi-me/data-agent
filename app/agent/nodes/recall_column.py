@@ -20,6 +20,7 @@ from app.utils.llm_content_json_clean import clean_llm_content, deduplicate_keyw
 
 # 召回字段信息
 class RecallColumnNode(QueryBaseNode):
+    # 节点名称
     name = "recall_column"
 
     async def process(self, state: DataAgentState,

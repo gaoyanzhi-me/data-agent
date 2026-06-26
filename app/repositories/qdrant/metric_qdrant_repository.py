@@ -55,3 +55,19 @@ class MetricQdrantRepository:
                 collection_name=self.collection_name,
                 points=points
             )
+
+    async def search_embedding(self, embedding: list[float], limit: int = 10):
+        """
+        根据指标召回指标向量
+        :param embedding:
+        :return:
+        """
+        # Search for nearest neighbors
+        points = await self.client.query_points(
+            collection_name=self.collection_name,
+            query=embedding,
+            score_threshold=0.6,
+            limit=limit
+        )
+
+        return [point.payload for point in points.points]

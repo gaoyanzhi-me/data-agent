@@ -16,6 +16,7 @@ from app.utils.llm_content_json_clean import clean_llm_content, deduplicate_keyw
 
 
 class ExtractKeywordsNode(QueryBaseNode):
+    # 节点名称
     name = "extract_keywords"
 
     async def process(self, state: DataAgentState, runtime: Runtime[DataAgentContext]) -> DataAgentState:
