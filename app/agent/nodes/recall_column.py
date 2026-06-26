@@ -15,6 +15,7 @@ from app.core.log import logger
 from app.models.qdrant.column_info_qdrant import ColumnInfoQdrant
 from app.prompt.column_recall_prompt import EXTRACT_COLUMN_RECALL_KEYWORDS_SYSTEM, EXTRACT_COLUMN_RECALL_KEYWORDS_USER
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
+from app.utils.llm_content_json_clean import clean_llm_content, deduplicate_keywords
 
 
 # 召回字段信息
@@ -45,18 +46,15 @@ class RecallColumnNode(QueryBaseNode):
         keywords = state["keywords"]
 
         # 扩展关键字
-        expanded_keywords = await self._expand_keywords(query)
+        expanded_keywords = await self._expand_keywords(query, keywords)
 
-        # 合并关键词并去重（不原地修改 state["keywords"]）
-        self.log_step("Step3", "合并去重关键字")
-        keywords = list(dict.fromkeys(keywords + expanded_keywords))
-        logger.info(f"合并去重后的关键字: {keywords}")
+        logger.info(f"扩展后的关键字: {expanded_keywords}")
         # 召回字段信息列表
-        recall_columns = await self._recall_columns(keywords, embedding_client, column_qdrant_repository)
+        recall_columns = await self._recall_columns(expanded_keywords, embedding_client, column_qdrant_repository)
 
         return {"recall_columns": recall_columns}
 
-    async def _expand_keywords(self, query: str) -> List[str]:
+    async def _expand_keywords(self, query: str, original_keywords: List[str]) -> List[str]:
         self.log_step("Step2", "扩展关键字")
         # 1. 获取 llm 客户端（JSON 模式）
         try:
@@ -86,45 +84,12 @@ class RecallColumnNode(QueryBaseNode):
 
         # 4. 清洗解析结果并返回
         content = llm_response.content
-        return self._clean_and_parse_result(content, query)
+        # 结果清洗
+        keywords = clean_llm_content(content)
+        # 去重、去空、补充原始关键字
+        keywords = deduplicate_keywords(keywords, original_keywords)
 
-    def _clean_and_parse_result(self, content, query: str) -> List[str]:
-        """清洗并解析 LLM 返回结果，提取关键词列表。
-
-        LangChain 的 ChatOpenAI.invoke() 返回的 AIMessage.content 始终是 str，
-        即使设置了 response_format={"type": "json_object"}，LLM 返回合法 JSON 字符串，
-        但 LangChain 不会自动 json.loads()，需要手动解析。
-        """
-        self.log_step("Step4", "清洗与解析 LLM 结果")
-        try:
-            # 1. 如果是字符串，先尝试 JSON 解析
-            if isinstance(content, str):
-                content = content.strip()
-                try:
-                    content = json.loads(content)
-                except json.JSONDecodeError:
-                    logger.warning(f"LLM返回不是合法JSON，原样使用: {content[:200]}")
-                    keywords = [content]
-                    return self._finalize_keywords(keywords)
-
-            # 2. 解析后的 dict/list 提取 keywords
-            if isinstance(content, dict):
-                keywords = content.get("keywords", [])
-            elif isinstance(content, list):
-                keywords = content
-            else:
-                keywords = [str(content)]
-        except Exception as e:
-            logger.warning(f"解析LLM结果异常: {e}, 使用原始查询兜底")
-            keywords = [query]
-
-        return self._finalize_keywords(keywords)
-
-    @staticmethod
-    def _finalize_keywords(keywords: List[str]) -> List[str]:
-        """保序去重、去空。"""
-        keywords = list(dict.fromkeys(keywords))
-        return [str(k).strip() for k in keywords if k]
+        return keywords
 
     async def _recall_columns(self, keywords: List[str],
                               embedding_client: HuggingFaceEndpointEmbeddings,
@@ -166,15 +131,16 @@ if __name__ == "__main__":
         embedding_manager.init()
 
         state = {"error": "", "query": "查询一下2025年销售额前三的地区", "keywords": [
-            "成交额",
-            "2025年",
             "销售额",
-            "查询一下2025年销售额前三的地区",
             "地区",
+            "2025年",
             "前三",
+            "查询",
             "GMV",
+            "成交额",
+            "区域",
             "排名",
-            "区域"
+            "查询一下2025年销售额前三的地区"
         ], "recall_columns": [], "recall_metric": [], "recall_values": [], "table_infos": [], "metric_infos": [],
                  "date_info": {
                      "date": "",
