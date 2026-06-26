@@ -39,15 +39,15 @@ class RecallColumnNode(QueryBaseNode):
         # 获取提取的关键字
         keywords = state["keywords"]
 
-        # 提取字段关键字
-        column_keywords = await self._column_keywords(query)
+        # 提取字段关键字(合并了上节点提取的关键词)
+        column_keywords = await self._column_keywords(query, keywords)
         logger.info(f"提取到的字段关键字: {column_keywords}")
         # 召回字段信息列表
         recall_columns = await self._recall_columns(column_keywords, embedding_client, column_qdrant_repository)
 
         return {"recall_column_keywords": column_keywords, "recall_columns": recall_columns}
 
-    async def _column_keywords(self, query: str) -> List[str]:
+    async def _column_keywords(self, query: str, original_keywords: List[str]) -> List[str]:
         self.log_step("Step2", "提取字段关键字")
         # 1. 获取 llm 客户端（JSON 模式）
         try:
@@ -80,7 +80,7 @@ class RecallColumnNode(QueryBaseNode):
         # 结果清洗
         keywords = clean_llm_content(content)
         # 去重、去空
-        keywords = deduplicate_keywords(keywords)
+        keywords = deduplicate_keywords(keywords, original_keywords)
 
         return keywords
 
@@ -123,26 +123,37 @@ if __name__ == "__main__":
         qdrant_client_manager.init()
         embedding_manager.init()
 
-        state = {"error": "", "query": "查询一下2025年销售额前三的地区", "keywords": [
-            "销售额",
-            "地区",
-            "2025年",
-            "前三",
-            "查询",
-            "GMV",
-            "成交额",
-            "区域",
-            "排名",
-            "查询一下2025年销售额前三的地区"
-        ], "recall_columns": [], "recall_metric": [], "recall_values": [], "table_infos": [], "metric_infos": [],
-                 "date_info": {
-                     "date": "",
-                     "weekday": "",
-                     "quarter": ""
-                 }, "db_info": {
+        state = {
+            "error": "",
+            "query": "查询一下2025年销售额前三的地区",
+            "keywords": [
+                "销售额",
+                "地区",
+                "2025年",
+                "前三",
+                "查询",
+                "GMV",
+                "成交额",
+                "区域",
+                "排名",
+                "查询一下2025年销售额前三的地区"
+            ],
+            "recall_columns": [],
+            "recall_metric": [],
+            "recall_values": [],
+            "table_infos": [],
+            "metric_infos": [],
+            "date_info": {
+                "date": "",
+                "weekday": "",
+                "quarter": ""
+            },
+            "db_info": {
                 "version": "",
                 "dialect": ""
-            }, "sql": ""}
+            },
+            "sql": ""
+        }
         runtime = Runtime[DataAgentContext](
             context=DataAgentContext(
                 embedding_client=embedding_manager.client,

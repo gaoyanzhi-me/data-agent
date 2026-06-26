@@ -30,17 +30,19 @@ class RecallValueNode(QueryBaseNode):
         self.log_step("Step1", "提取信息")
         # 获取用户问题
         query = state["query"]
+        # 获取提取的关键字
+        keywords = state["keywords"]
         # 获取repository
         value_es_repository = runtime.context.get("value_es_repository")
         # 提取值信息关键字
-        value_keywords = await self._value_keywords(query)
+        value_keywords = await self._value_keywords(query, keywords)
         logger.info(f"提取到的取值关键字: {value_keywords}")
         # 召回值信息列表
         recall_values = await self._recall_values(value_keywords, value_es_repository)
 
         return {"recall_value_keywords": value_keywords, "recall_values": recall_values}
 
-    async def _value_keywords(self, query: str) -> List[str]:
+    async def _value_keywords(self, query: str, original_keywords: List[str]) -> List[str]:
         self.log_step("Step2", "提取取值关键字")
         # 1. 获取 llm 客户端（JSON 模式）
         try:
@@ -73,7 +75,7 @@ class RecallValueNode(QueryBaseNode):
         # 结果清洗
         keywords = clean_llm_content(content)
         # 去重、去空
-        keywords = deduplicate_keywords(keywords)
+        keywords = deduplicate_keywords(keywords, original_keywords)
 
         return keywords
 
@@ -111,7 +113,18 @@ if __name__ == "__main__":
         state = {
             "error": "",
             "query": "查询一下2025年销售额前三的地区",
-            "keywords": [],
+            "keywords": [
+                "销售额",
+                "地区",
+                "2025年",
+                "前三",
+                "查询",
+                "GMV",
+                "成交额",
+                "区域",
+                "排名",
+                "查询一下2025年销售额前三的地区"
+            ],
             "recall_columns": [],
             "recall_metric": [],
             "recall_values": [],

@@ -31,20 +31,22 @@ class RecallMetricNode(QueryBaseNode):
         self.log_step("Step1", "提取信息")
         # 获取用户问题
         query = state["query"]
+        # 获取提取的关键字
+        keywords = state["keywords"]
         # 获取向量转换对象
         embedding_client = runtime.context.get("embedding_client")
         # 获取指标向量召回repository
         metric_qdrant_repository = runtime.context.get("metric_qdrant_repository")
 
-        # 提取指标关键字（不从 state["keywords"] 获取，独立通过 LLM 提取）
-        metric_keywords = await self._metric_keywords(query)
+        # 提取指标关键字(合并了上节点提取的关键词)
+        metric_keywords = await self._metric_keywords(query, keywords)
         logger.info(f"提取到的指标关键字: {metric_keywords}")
         # 召回指标信息列表
         recall_metric = await self._recall_metric(metric_keywords, embedding_client, metric_qdrant_repository)
 
         return {"recall_metric_keywords": metric_keywords, "recall_metric": recall_metric}
 
-    async def _metric_keywords(self, query: str) -> List[str]:
+    async def _metric_keywords(self, query: str, original_keywords: List[str]) -> List[str]:
         self.log_step("Step2", "提取指标关键字")
         # 1. 获取 llm 客户端（JSON 模式）
         try:
@@ -77,7 +79,7 @@ class RecallMetricNode(QueryBaseNode):
         # 结果清洗
         keywords = clean_llm_content(content)
         # 去重、去空
-        keywords = deduplicate_keywords(keywords)
+        keywords = deduplicate_keywords(keywords, original_keywords)
 
         return keywords
 
@@ -116,32 +118,43 @@ if __name__ == "__main__":
     from app.clients.qdrant_client_manager import qdrant_client_manager
     from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
 
+
     async def _test():
         # 初始化真实客户端（连接 Qdrant + Embedding 服务）
         qdrant_client_manager.init()
         embedding_manager.init()
 
-        state = {"error": "", "query": "查询一下2025年销售额前三的地区", "keywords": [
-            "销售额",
-            "地区",
-            "2025年",
-            "前三",
-            "查询",
-            "GMV",
-            "成交额",
-            "区域",
-            "排名",
-            "查询一下2025年销售额前三的地区"
-        ], "recall_columns": [], "recall_column_keywords": [], "recall_metric": [], "recall_metric_keywords": [],
-                 "recall_values": [], "table_infos": [], "metric_infos": [],
-                 "date_info": {
-                     "date": "",
-                     "weekday": "",
-                     "quarter": ""
-                 }, "db_info": {
+        state = {
+            "error": "",
+            "query": "查询一下2025年销售额前三的地区",
+            "keywords": [
+                "销售额",
+                "地区",
+                "2025年",
+                "前三",
+                "查询",
+                "GMV",
+                "成交额",
+                "区域",
+                "排名",
+                "查询一下2025年销售额前三的地区"
+            ],
+            "recall_columns": [],
+            "recall_metric": [],
+            "recall_values": [],
+            "table_infos": [],
+            "metric_infos": [],
+            "date_info": {
+                "date": "",
+                "weekday": "",
+                "quarter": ""
+            },
+            "db_info": {
                 "version": "",
                 "dialect": ""
-            }, "sql": ""}
+            },
+            "sql": ""
+        }
         runtime = Runtime[DataAgentContext](
             context=DataAgentContext(
                 embedding_client=embedding_manager.client,
@@ -157,5 +170,6 @@ if __name__ == "__main__":
         print(json.dumps(result, indent=4, ensure_ascii=False))
 
         await qdrant_client_manager.close()
+
 
     asyncio.run(_test())
