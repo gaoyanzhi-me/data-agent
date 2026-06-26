@@ -35,6 +35,29 @@ class ValueESRepository:
                 mappings=self.es_index_mappings
             )
 
+    async def search_value(self, keyword: str, threshold: float = 0.6, limit: int = 5) -> list[ValueInfoEs]:
+        """
+        根据关键词全文检索字段取值
+        :param keyword: 检索关键词
+        :param threshold: 最低相关性分数（min_score），低于此值的结果不返回
+        :param limit: 返回结果数量上限
+        :return: 匹配的 ValueInfoEs 列表
+        """
+        result = await self.client.search(
+            index=self.es_index_name,
+            query={
+                "match": {
+                    "value": {
+                        "query": keyword,
+                        "analyzer": "ik_smart"
+                    }
+                }
+            },
+            min_score=threshold,
+            size=limit,
+        )
+        return [hit["_source"] for hit in result["hits"]["hits"]]
+
     async def upsert_values(self, value_infos: list[ValueInfoEs], batch_size: int = 20):
         """
         保存数据到ES

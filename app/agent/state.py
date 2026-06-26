@@ -56,6 +56,7 @@ class DataAgentState(TypedDict):
     recall_columns: list[ColumnInfoQdrant]  # Qdrant 字段召回结果
     recall_metric_keywords: list[str]  # 提取的指标关键字
     recall_metric: list[MetricInfoQdrant]  # Qdrant 指标召回结果
+    recall_value_keywords: list[str]  # 提取的取值关键字
     recall_values: list[ValueInfoEs]  # ES 取值召回结果
     table_infos: list[TableInfoState]  # 可用表信息
     metric_infos: list[MetricInfoState]  # 可用指标信息
