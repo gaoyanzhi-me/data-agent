@@ -42,20 +42,11 @@ class FilterTable(QueryBaseNode):
         table_infos = self._filter_table_infos(table_json, table_infos)
         return {"table_infos": table_infos}
 
-    # ------------------------------------------------------------------
-    # 将 TableInfoState 列表转换为 prompt 所需的 JSON 格式
-    # 保留 description / alias / role / type，剔除 examples 以节省 token
-    # ------------------------------------------------------------------
     @staticmethod
     def _format_table_infos_for_prompt(table_infos: list[TableInfoState]) -> str:
-        """将 table_infos 转换为 prompt 期望的 JSON 格式。
-
-        每张表输出:
-          {"表名": {"role": "...", "description": "...",
-                    "columns": {"字段名": {"type": "...", "role": "...",
-                                          "description": "...", "alias": [...]}}}}
-
-        examples 数组冗长且对 LLM 表剪裁的增量信息有限，不传入 prompt。
+        """
+        将 TableInfoState 列表转换为 prompt 所需的 JSON 格式
+        保留 description / alias / role / type，剔除 examples 以节省 token
         """
         result = {}
         for table in table_infos:
