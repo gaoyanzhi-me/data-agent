@@ -45,6 +45,14 @@ class MysqlClientManager:
             expire_on_commit=True
         )
 
+    async def __aenter__(self):
+        self.init()
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        await self.close()
+        return False
+
     async def close(self):
         await self.engine.dispose()
 

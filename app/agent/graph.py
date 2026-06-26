@@ -8,10 +8,10 @@ from app.agent.nodes.extract_keywords import ExtractKeywordsNode
 from app.agent.nodes.filter_metric import filter_metric
 from app.agent.nodes.filter_table import filter_table
 from app.agent.nodes.generate_sql import generate_sql
-from app.agent.nodes.merge_retrieved_info import merge_retrieved_info
+from app.agent.nodes.merge_retrieved_info import MergeRetrievedInfoNode
 from app.agent.nodes.recall_column import RecallColumnNode
-from app.agent.nodes.recall_metric import recall_metric
-from app.agent.nodes.recall_value import recall_value
+from app.agent.nodes.recall_metric import RecallMetricNode
+from app.agent.nodes.recall_value import RecallValueNode
 from app.agent.nodes.validate_sql import validate_sql
 from app.agent.state import DataAgentState
 
@@ -30,9 +30,9 @@ def create_query_graph() -> StateGraph:
     # 添加节点
     graph.add_node("extract_keywords", ExtractKeywordsNode())
     graph.add_node("recall_column", RecallColumnNode())
-    graph.add_node("recall_value", recall_value)
-    graph.add_node("recall_metric", recall_metric)
-    graph.add_node("merge_retrieved_info", merge_retrieved_info)
+    graph.add_node("recall_value", RecallValueNode())
+    graph.add_node("recall_metric", RecallMetricNode())
+    graph.add_node("merge_retrieved_info", MergeRetrievedInfoNode())
     graph.add_node("filter_table", filter_table)
     graph.add_node("filter_metric", filter_metric)
     graph.add_node("add_extra_context", add_extra_context)
