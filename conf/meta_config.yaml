@@ -1,7 +1,7 @@
 tables:
   - name: dim_region
     role: dim
-    description: 地区维度表，用于描述订单发生的地理区域信息。
+    description: 地区维度表，包含大区(region_name)和下属省份(province)两级地理维度。region_name 为汇总层级（华东、华南等），province 为其下级（浙江省、上海市等）。订单通过 region_id 关联到此表。
     columns:
       - name: region_id
         role: primary_key
@@ -11,13 +11,13 @@ tables:
 
       - name: province
         role: dimension
-        description: 订单所属的省份名称。
+        description: 订单所属的省份名称，是 region_name 大区的下级维度。
         alias: [ 省份, 省, 所在省份 ]
         sync: true
 
       - name: region_name
         role: dimension
-        description: 订单所属的大区名称，如华东、华南等。
+        description: 订单所属的大区名称（如华东、华南、华北等），是 province 的上级汇总维度。当用户提及"地区/区域/大区"时，应优先使用此字段作为分组维度。
         alias: [ 地区, 区域, 大区 ]
         sync: true
 
@@ -162,8 +162,8 @@ tables:
 
       - name: order_amount
         role: measure
-        description: 订单金额。
-        alias: [ 销售额, 订单金额, 收入 ]
+        description: 订单总金额。
+        alias: [ 销售总额, 订单总金额, 总收入 ]
         sync: false
 
 

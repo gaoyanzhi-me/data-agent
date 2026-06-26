@@ -48,8 +48,9 @@ GENERATE_SQL_PROMPT = """你是一名资深的数据库专家和数据分析师�
 | 4 | **方言兼容** | SQL 语法必须符合 `db_info` 中的数据库类型与版本 |
 | 5 | **单条 SQL** | 只能输出一条完整 SQL，禁止分号拼接多条独立查询 |
 | 6 | **正确 JOIN** | 多表查询必须通过主键-外键关系 JOIN（`dim.primary_key` ⇄ `fact.foreign_key`）；禁止笛卡尔积 |
-| 7 | **字段别名** | 查询结果列建议使用有业务含义的 AS 别名 |
+| 7 | **中文别名** | 查询结果列必须使用中文别名，格式为 `AS 中文名`；如 `AS 地区`、`AS 商品名称`、`AS 销售数量`、`AS 平均价格`、`AS 排名` 等；禁止使用英文或拼音别名，禁止缩写 |
 | 8 | **性能优先** | 优先用索引字段过滤和关联；能用 `=` 就不用 `LIKE`；能在 WHERE 过滤就不要放 HAVING |
+| 9 | **维度层级匹配** | dim_region 表含两级地理维度：`region_name` 为大区汇总层级（华东、华南等），`province` 为省级下级（浙江省、上海市等）；用户说"各地区/各大区/各区域" → 用 `region_name` 分组；说"各省份/各省/省" → 用 `province` 分组 |
 
 ---
 
@@ -67,6 +68,45 @@ GENERATE_SQL_PROMPT = """你是一名资深的数据库专家和数据分析师�
 - "销售额前三的地区" → `ORDER BY SUM(order_amount) DESC LIMIT 3`
 - "销量最少的5个商品" → `ORDER BY SUM(order_quantity) ASC LIMIT 5`
 - "销售额排名第3的产品" → `ORDER BY SUM(order_amount) DESC LIMIT 1 OFFSET 2`
+
+---
+
+## 分组内排序与排名
+
+当用户问题涉及"各X的TOP N"、"每个X的前N名"、"每个分组内排名"等分组内排名语义时，必须使用窗口函数 `ROW_NUMBER() OVER (PARTITION BY ... ORDER BY ...)`。
+
+| 场景 | SQL 模式 |
+|------|----------|
+| 各分组内前 N 名（降序） | `ROW_NUMBER() OVER (PARTITION BY 分组字段 ORDER BY 度量 DESC)` → 外层 `WHERE rn <= N` |
+| 各分组内后 N 名（升序） | `ROW_NUMBER() OVER (PARTITION BY 分组字段 ORDER BY 度量 ASC)` → 外层 `WHERE rn <= N` |
+
+> **注意：**
+> - `PARTITION BY` 后的字段必须与最外层 `GROUP BY` 的分组维度字段一致
+> - 窗口函数必须放在子查询中，在外层用 `WHERE rn <= N` 过滤
+> - MySQL 不允许在 WHERE 子句中直接使用窗口函数，必须通过子查询
+> - 多个度量（如销量 + 平均价格）时，只需按主度量排序，其他度量在 SELECT 中计算即可
+
+示例：
+- "各地区销量前三的商品" →
+
+```sql
+SELECT * FROM (
+  SELECT r.region_name AS 地区,
+         p.product_name AS 商品名称,
+         SUM(o.order_quantity) AS 销售数量,
+         AVG(o.order_amount) AS 平均价格,
+         ROW_NUMBER() OVER (PARTITION BY r.region_name ORDER BY SUM(o.order_quantity) DESC) AS 排名
+  FROM fact_order o
+  JOIN dim_region r ON o.region_id = r.region_id
+  JOIN dim_product p ON o.product_id = p.product_id
+  GROUP BY r.region_name, p.product_name
+) t
+WHERE 排名 <= 3
+```
+
+- "每个品类销售额最高的5个商品" → `PARTITION BY category ORDER BY SUM(order_amount) DESC` → `WHERE rn <= 5`
+
+> 切勿将"各X的前N名"写成全局 `ORDER BY ... LIMIT N`——全局 LIMIT 只返回全部数据中的前 N 行，而非每个分组各自的前 N 行。
 
 ---
 
