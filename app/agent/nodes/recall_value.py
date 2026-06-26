@@ -20,7 +20,7 @@ from app.utils.llm_content_json_clean import clean_llm_content, deduplicate_keyw
 # 召回ES值信息
 class RecallValueNode(QueryBaseNode):
     # 节点名称
-    name = "recall_value"
+    name = "recall_value_node"
 
     async def process(self, state: DataAgentState,
                       runtime: Runtime[DataAgentContext]) -> dict:

@@ -18,7 +18,7 @@ from app.repositories.mysql.meta_mysql_repository import MetaMysqlRepository
 # 合并召回信息
 class MergeRetrievedInfoNode(QueryBaseNode):
     # 节点名称
-    name = "merge_retrieved_info"
+    name = "merge_retrieved_info_node"
 
     async def process(self, state: DataAgentState,
                       runtime: Runtime[DataAgentContext]) -> DataAgentState:

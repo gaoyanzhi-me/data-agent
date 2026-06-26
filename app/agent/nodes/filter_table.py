@@ -13,9 +13,9 @@ from app.prompt.filter_table_info_prompt import FILTER_TABLE_INFO_SYSTEM, FILTER
 
 
 # 过滤表信息
-class FilterTable(QueryBaseNode):
+class FilterTableNode(QueryBaseNode):
     # 节点名称
-    name = "filter_table"
+    name = "filter_table_node"
 
     async def process(self, state: DataAgentState, runtime: Runtime[DataAgentContext]) -> dict:
         # 获取流对象
@@ -37,7 +37,7 @@ class FilterTable(QueryBaseNode):
         table_json = await self._llm_filter_table(keywords, table_infos)
         logger.info(f"LLM返回的与业务相关的表信息: {table_json}")
 
-        # 循环遍历合并表信息，根据业务相关结果，剔除信息
+        # 循环遍历表信息，根据业务相关结果，将符合条件的放入新列表返回
         table_infos = self._filter_table_infos(table_json, table_infos)
         return {"table_infos": table_infos}
 
@@ -78,8 +78,9 @@ class FilterTable(QueryBaseNode):
             )
 
         # 2. 将 table_infos 转换为 prompt 期望的 JSON 格式，然后构建 System / User 双消息提示词
-        system_prompt = FILTER_TABLE_INFO_SYSTEM
         table_infos_json = self._format_table_infos_for_prompt(table_infos)
+
+        system_prompt = FILTER_TABLE_INFO_SYSTEM
         user_prompt = FILTER_TABLE_INFO_USER.format(
             keywords=", ".join(keywords),
             table_infos=table_infos_json,
@@ -122,34 +123,38 @@ class FilterTable(QueryBaseNode):
                             ) -> List[TableInfoState]:
         self.log_step("Step3", "过滤表信息")
 
+        kept: List[TableInfoState] = []
+
         # LLM 返回空对象时告警
         if not table_json:
-            logger.warning(f"[{self.name}] LLM 判定所有候选表均与问题无关，table_infos 已清空")
+            logger.warning(f"[{self.name}] LLM 判定所有候选表均与问题无关")
 
-        # 1. 获取与业务相关的表信息
-        for table_info in table_infos[:]:
-            # 获取表的名称
+        # 遍历表信息，将业务相关的保留到新列表
+        for table_info in table_infos:
             table_name = table_info["name"]
 
-            # 判断是否为业务相关
             if table_name not in table_json:
-                table_infos.remove(table_info)
-            else:
-                # 获取模型处理后的字段列表
-                result_columns = table_json[table_name]
-                # 遍历表的 columns（使用切片避免修改迭代中的列表）
-                for column_info in table_info["columns"][:]:
-                    # 获取召回的字段名称
-                    column_name = column_info["name"]
-                    if column_name not in result_columns:
-                        table_info["columns"].remove(column_info)
+                continue
 
-                # 若字段全部被过滤，移除该表（符合 prompt 规则 2）
-                if not table_info["columns"]:
-                    table_infos.remove(table_info)
-                    logger.info(f"[{self.name}] 表 {table_name} 内所有字段均被过滤，移除该表")
+            result_columns = table_json[table_name]
+            kept_columns = []
+            for column_info in table_info["columns"]:
+                if column_info["name"] in result_columns:
+                    kept_columns.append(column_info)
 
-        return table_infos
+            if not kept_columns:
+                logger.info(f"[{self.name}] 表 {table_name} 内所有字段均被过滤，跳过该表")
+                continue
+
+            # 构建只含相关字段的新表信息
+            kept.append({
+                "name": table_info["name"],
+                "role": table_info["role"],
+                "description": table_info["description"],
+                "columns": kept_columns,
+            })
+
+        return kept
 
 
 if __name__ == "__main__":
@@ -1458,7 +1463,7 @@ if __name__ == "__main__":
             )
         )
 
-        node = FilterTable()
+        node = FilterTableNode()
         result = await node(state, runtime)
         print("=== 过滤后的表信息 ===")
         print(json.dumps(result, indent=4, ensure_ascii=False))
