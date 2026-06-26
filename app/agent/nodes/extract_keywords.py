@@ -12,6 +12,7 @@ from app.agent.state import DataAgentState, get_default_query_state
 from app.clients.ai_clients import AIClients
 from app.core.log import logger
 from app.prompt.extract_keywords_prompt import EXTRACT_KEYWORDS_SYSTEM, EXTRACT_KEYWORDS_USER
+from app.utils.llm_content_json_clean import clean_llm_content, deduplicate_keywords
 
 
 class ExtractKeywordsNode(QueryBaseNode):
@@ -73,45 +74,16 @@ class ExtractKeywordsNode(QueryBaseNode):
 
         # 4. 清洗解析结果并返回
         content = llm_response.content
-        return self._clean_and_parse_result(content, query)
-
-    def _clean_and_parse_result(self, content, query: str) -> List[str]:
-        """清洗并解析 LLM 返回结果，提取关键词列表。
-
-        LangChain 的 ChatOpenAI.invoke() 返回的 AIMessage.content 始终是 str，
-        即使设置了 response_format={"type": "json_object"}，LLM 返回合法 JSON 字符串，
-        但 LangChain 不会自动 json.loads()，需要手动解析。
-        """
-        self.log_step("Step4", "清洗与解析 LLM 结果")
-        try:
-            # 1. 如果是字符串，先尝试 JSON 解析
-            if isinstance(content, str):
-                content = content.strip()
-                try:
-                    content = json.loads(content)
-                except json.JSONDecodeError:
-                    logger.warning(f"LLM返回不是合法JSON，原样使用: {content[:200]}")
-                    keywords = [content]
-                    return self._finalize_keywords(keywords, query)
-
-            # 2. 解析后的 dict/list 提取 keywords
-            if isinstance(content, dict):
-                keywords = content.get("keywords", [])
-            elif isinstance(content, list):
-                keywords = content
-            else:
-                keywords = [str(content)]
-        except Exception as e:
-            logger.warning(f"解析LLM结果异常: {e}, 使用原始查询兜底")
+        # 结果清洗
+        keywords = clean_llm_content(content)
+        if not keywords:
+            # 解析LLM结果异常, 使用原始查询兜底
             keywords = [query]
+        else:
+            # 去重、去空、补充原始查询
+            keywords = deduplicate_keywords(keywords, [query])
 
-        return self._finalize_keywords(keywords, query)
-
-    @staticmethod
-    def _finalize_keywords(keywords: List[str], query: str) -> List[str]:
-        """去重、去空、补充原始查询。"""
-        keywords = list(set(keywords + [query]))
-        return [str(k).strip() for k in keywords if k]
+        return keywords
 
 
 if __name__ == "__main__":
