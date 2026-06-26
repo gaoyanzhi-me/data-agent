@@ -30,33 +30,25 @@ class RecallColumnNode(QueryBaseNode):
         # 输出进度信息
         writer({"stage": "召回字段信息"})
         self.log_step("Step1", "提取信息")
-        # 校验 runtime.context
-        if runtime.context is None:
-            raise LLMError(node_name=self.name, message="runtime.context 未初始化")
         # 获取向量转换对象
         embedding_client = runtime.context.get("embedding_client")
-        if not embedding_client:
-            raise LLMError(node_name=self.name, message="runtime.context 中缺少 embedding_client")
         # 获取字段向量召回repository
         column_qdrant_repository = runtime.context.get("column_qdrant_repository")
-        if not column_qdrant_repository:
-            raise LLMError(node_name=self.name, message="runtime.context 中缺少 column_qdrant_repository")
         # 获取用户问题
         query = state["query"]
         # 获取提取的关键字
         keywords = state["keywords"]
 
-        # 扩展关键字
-        expanded_keywords = await self._expand_keywords(query, keywords)
-
-        logger.info(f"扩展后的关键字: {expanded_keywords}")
+        # 提取字段关键字
+        column_keywords = await self._column_keywords(query)
+        logger.info(f"提取到的字段关键字: {column_keywords}")
         # 召回字段信息列表
-        recall_columns = await self._recall_columns(expanded_keywords, embedding_client, column_qdrant_repository)
+        recall_columns = await self._recall_columns(column_keywords, embedding_client, column_qdrant_repository)
 
-        return {"recall_columns": recall_columns}
+        return {"recall_column_keywords": column_keywords, "recall_columns": recall_columns}
 
-    async def _expand_keywords(self, query: str, original_keywords: List[str]) -> List[str]:
-        self.log_step("Step2", "扩展关键字")
+    async def _column_keywords(self, query: str) -> List[str]:
+        self.log_step("Step2", "提取字段关键字")
         # 1. 获取 llm 客户端（JSON 模式）
         try:
             llm_client = AIClients.get_llm_client(True)
@@ -87,8 +79,8 @@ class RecallColumnNode(QueryBaseNode):
         content = llm_response.content
         # 结果清洗
         keywords = clean_llm_content(content)
-        # 去重、去空、补充原始关键字
-        keywords = deduplicate_keywords(keywords, original_keywords)
+        # 去重、去空
+        keywords = deduplicate_keywords(keywords)
 
         return keywords
 

@@ -52,7 +52,9 @@ class DataAgentState(TypedDict):
     error: str  # 错误信息
     query: str  # 用户原始查询
     keywords: list[str]  # 提取的关键词
+    recall_column_keywords: list[str]  # 提取的字段关键字
     recall_columns: list[ColumnInfoQdrant]  # Qdrant 字段召回结果
+    recall_metric_keywords: list[str]  # 提取的指标关键字
     recall_metric: list[MetricInfoQdrant]  # Qdrant 指标召回结果
     recall_values: list[ValueInfoEs]  # ES 取值召回结果
     table_infos: list[TableInfoState]  # 可用表信息
