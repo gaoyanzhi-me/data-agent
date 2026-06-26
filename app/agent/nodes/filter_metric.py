@@ -1,4 +1,3 @@
-import json
 from typing import List
 
 from langchain_core.messages import SystemMessage, HumanMessage
@@ -140,3 +139,89 @@ class FilterMetricNode(QueryBaseNode):
                 new_metric_infos.append(metric_info)
 
         return new_metric_infos
+
+
+if __name__ == "__main__":
+    import asyncio
+    import json
+    from app.agent.context import DataAgentContext
+
+
+    async def _test():
+        state = {
+            "error": "",
+            "query": "查询一下2025年销售额前三的地区",
+            "keywords": [
+                "销售额",
+                "地区",
+                "2025年",
+                "前三",
+                "查询",
+                "GMV",
+                "成交额",
+                "区域",
+                "排名",
+                "查询一下2025年销售额前三的地区"
+            ],
+            "recall_column_keywords": [],
+            "recall_columns": [],
+            "recall_metric_keywords": [],
+            "recall_metric": [],
+            "recall_value_keywords": [],
+            "recall_values": [],
+            "table_infos": [],
+            "metric_infos": [
+                {
+                    "name": "GMV",
+                    "description": "全称Gross Merchandise Value，表示所有订单的成交金额总和。",
+                    "relevant_columns": [
+                        "fact_order.order_amount"
+                    ],
+                    "alias": [
+                        "成交总额",
+                        "订单总额"
+                    ]
+                },
+                {
+                    "name": "AOV",
+                    "description": "全称Average Order Value，表示所有订单的成交金额平均值。",
+                    "relevant_columns": [
+                        "fact_order.order_quantity"
+                    ],
+                    "alias": [
+                        "平均单价",
+                        "平均订单金额"
+                    ]
+                }
+            ],
+            "date_info": {
+                "date": "",
+                "weekday": "",
+                "quarter": ""
+            },
+            "db_info": {
+                "version": "",
+                "dialect": ""
+            },
+            "sql": "",
+        }
+
+        # FilterTable 不依赖外部仓库，仅通过 AIClients 调用 LLM
+        runtime = Runtime[DataAgentContext](
+            context=DataAgentContext(
+                embedding_client=None,
+                column_qdrant_repository=None,
+                metric_qdrant_repository=None,
+                value_es_repository=None,
+                meta_mysql_repository=None,
+                dw_mysql_repository=None,
+            )
+        )
+
+        node = FilterMetricNode()
+        result = await node(state, runtime)
+        print("=== 过滤后的指标信息 ===")
+        print(json.dumps(result, indent=4, ensure_ascii=False))
+
+
+    asyncio.run(_test())

@@ -71,8 +71,11 @@ DEFAULT_STATE: DataAgentState = {
     "error": "",  # 错误信息
     "query": "",  # 用户原始查询
     "keywords": [],  # 提取的关键词
+    "recall_column_keywords": [],  # 提取的字段关键字
     "recall_columns": [],  # Qdrant 字段召回结果
+    "recall_metric_keywords": [],  # 提取的指标关键字
     "recall_metric": [],  # Qdrant 指标召回结果
+    "recall_value_keywords": [],  # 提取的取值关键字
     "recall_values": [],  # ES 取值召回结果
     "table_infos": [],  # 可用表信息
     "metric_infos": [],  # 可用指标信息
@@ -100,12 +103,6 @@ def create_default_state(**overrides) -> DataAgentState:
 
     Returns:
         DataAgentState: 新状态实例，包含默认值和覆盖值。
-
-    Example:
-        >>> state = create_default_state(
-        ...     query="查询2025年销售额前三的地区",
-        ...     db_info={"version": "8.0", "dialect": "mysql"}
-        ... )
     """
     state = copy.deepcopy(DEFAULT_STATE)
     state.update(overrides)
