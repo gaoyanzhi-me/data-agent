@@ -10,7 +10,7 @@ from app.repositories.mysql.dw_mysql_repository import DwMySQLRepository
 
 class AddExtraContextNode(QueryBaseNode):
     # 节点名称
-    name = "add_extra_context"
+    name = "add_extra_context_node"
 
     async def process(self, state: DataAgentState, runtime: Runtime[DataAgentContext]) -> DataAgentState:
         # 获取流对象
@@ -94,5 +94,6 @@ if __name__ == "__main__":
                 result = await node(state, runtime)
                 print("=== 添加的上下文信息 ===")
                 print(json.dumps(result, indent=4, ensure_ascii=False))
+
 
     asyncio.run(_test())
