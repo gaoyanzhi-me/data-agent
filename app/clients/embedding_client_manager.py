@@ -1,4 +1,3 @@
-import asyncio
 from typing import Optional
 
 from langchain_huggingface import HuggingFaceEndpointEmbeddings

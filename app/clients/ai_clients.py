@@ -3,6 +3,7 @@ from typing import Optional
 
 from langchain_openai import ChatOpenAI
 from openai import OpenAI
+
 from app.conf.app_config import app_config
 from app.core.log import logger
 

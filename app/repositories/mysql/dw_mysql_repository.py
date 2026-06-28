@@ -1,9 +1,5 @@
-import asyncio
-
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.clients.mysql_client_manager import mysql_client_manager_dw
 
 
 class DwMySQLRepository:

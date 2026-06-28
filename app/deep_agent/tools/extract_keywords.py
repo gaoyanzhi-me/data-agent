@@ -1,5 +1,22 @@
+"""extract_keywords_tool - 从用户自然语言问题中提取关键词。
+
+独立 Tool，不依赖任何召回结果。
+输入：原始 query（str）
+输出：关键词列表（str，JSON 格式：{"keywords": [...]}）
+
+用于后续 filter_table / filter_metric / generate_sql 阶段，
+不喂给三个 recall Sub-Agent（解耦原则）。
+"""
+
+from __future__ import annotations
+
+from langchain_core.messages import SystemMessage, HumanMessage
+from langchain_core.tools import tool
+
+from app.conf.app_config import app_config
+
 # ============================================================
-# 关键词提取提示词（System / User 分离）
+# 关键词提取提示词（内联，不依赖 app.prompt）
 # ============================================================
 
 EXTRACT_KEYWORDS_SYSTEM = """你是一个面向数据分析场景的关键词提取引擎。你的任务是从用户的自然语言数据查询中，精准提取核心关键词，用于后续的字段召回、指标召回和取值召回。
@@ -41,3 +58,54 @@ EXTRACT_KEYWORDS_SYSTEM = """你是一个面向数据分析场景的关键词提
 """
 
 EXTRACT_KEYWORDS_USER = """用户问题：{user_question}"""
+
+
+@tool
+async def extract_keywords_tool(query: str) -> str:
+    """从用户自然语言问题中提取用于 SQL 生成的关键词。
+
+    提取的关键词用于后续的表过滤、指标过滤和 SQL 生成阶段。
+    关键词类型包括：实体词、度量词、维度词、时间词、限定词。
+
+    输入：用户的原始自然语言问题。
+    输出：JSON 格式的 keyword 列表，例如 {"keywords": ["上月", "GMV", "地区"]}
+    """
+    llm_config = app_config.llm
+
+    # 构建消息
+    messages = [
+        SystemMessage(content=EXTRACT_KEYWORDS_SYSTEM),
+        HumanMessage(content=EXTRACT_KEYWORDS_USER.format(user_question=query)),
+    ]
+
+    # 调用 LLM（使用 ChatOpenAI 兼容接口，实际是 DeepSeek）
+    from langchain_openai import ChatOpenAI
+
+    model = ChatOpenAI(
+        model=llm_config.model_name,
+        openai_api_base=llm_config.openai_api_base,
+        openai_api_key=llm_config.api_key,
+        temperature=0.0,
+        max_tokens=1024,
+    )
+
+    response = await model.ainvoke(messages)
+    content = response.content.strip()
+
+    # 验证输出是合法 JSON（包含 keywords 字段）
+    if not content.startswith("{"):
+        # 尝试从输出中提取 JSON
+
+        # 查找 JSON 部分
+        start = content.find("{")
+        end = content.rfind("}") + 1
+        if start != -1 and end != 0:
+            content = content[start:end]
+
+    return content
+
+
+# 注意：此 Tool 与三个 recall Sub-Agent 完全解耦。
+# 主 Agent 的 System Prompt 需明确：
+#   "extract_keywords 的结果仅用于 filter/generate/correct 阶段，
+#    不喂给 column-recaller / metric-recaller / value-recaller Sub-Agent"

@@ -1,0 +1,94 @@
+"""execute_sql_tool - 在数据仓库中执行 SQL 查询。
+
+输入：sql（str，待执行的 SELECT 语句）
+输出：查询结果（str，Markdown 表格格式）
+
+⚠️ 仅支持 SELECT 查询，不支持 INSERT/UPDATE/DELETE/ALTER。
+执行前会先 EXPLAIN 校验语法。
+
+注意：此工具执行前需要用户审批（interrupt_on 配置）。
+"""
+
+from __future__ import annotations
+
+from langchain_core.tools import tool
+
+from app.repositories.mysql.dw_mysql_repository import DwMySQLRepository
+
+
+@tool
+async def execute_sql_tool(sql: str) -> str:
+    """在数据仓库（dw 库）中执行 SQL 查询。
+
+    ⚠️ 仅支持 SELECT 查询，不支持 INSERT/UPDATE/DELETE/ALTER。
+    执行前会先 EXPLAIN 校验语法。
+    
+    注意：此工具执行前需要用户审批。
+
+    参数：
+        sql: 待执行的 SELECT SQL 语句
+    """
+    # 清理 SQL
+    sql = sql.strip().rstrip(";")
+    
+    # 安全检查：只允许 SELECT
+    if not sql.upper().startswith("SELECT"):
+        return "❌ 错误：仅允许 SELECT 查询。不支持 INSERT/UPDATE/DELETE/ALTER。"
+    
+    repo = DwMySQLRepository()
+    
+    # 1. 先校验 SQL
+    try:
+        await repo.validate_sql(sql)
+    except Exception as e:
+        return f"❌ SQL 校验失败，未执行：{str(e)}"
+    
+    # 2. 执行 SQL
+    try:
+        results = await repo.execute_sql(sql)
+    except Exception as e:
+        return f"❌ SQL 执行失败：{str(e)}"
+    
+    # 3. 格式化结果
+    if not results:
+        return "查询成功，但无结果返回（空结果集）。"
+    
+    # 限制返回行数
+    max_rows = 50
+    if len(results) > max_rows:
+        results = results[:max_rows]
+        truncated = True
+    else:
+        truncated = False
+    
+    # 格式化为 Markdown 表格
+    columns = list(results[0].keys())
+    
+    lines = [
+        f"✅ 查询成功，返回 {len(results)} 行",
+        "",
+        "| " + " | ".join(columns) + " |",
+        "|" + "|".join(["---"] * len(columns)) + "|",
+    ]
+    
+    for row in results:
+        # 截断过长的字段值
+        formatted_row = []
+        for c in columns:
+            val = str(row[c])
+            if len(val) > 50:
+                val = val[:47] + "..."
+            # 转义 Markdown 表格特殊字符
+            val = val.replace("|", "\\|").replace("\n", " ")
+            formatted_row.append(val)
+        
+        lines.append("| " + " | ".join(formatted_row) + " |")
+    
+    if truncated:
+        lines.append("")
+        lines.append(f"*（结果已截断，仅显示前 {max_rows} 行。总结果数：{len(results)}）*")
+    
+    return "\n".join(lines)
+
+
+__all__ = ["execute_sql_tool"]

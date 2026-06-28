@@ -1,4 +1,5 @@
 from app.clients.embedding_client_manager import EmbeddingClientManager
+from app.conf.app_config import app_config
 from app.conf.meta_config import MetaConfig, TableConfig, MetricConfig
 from app.core.log import logger
 from app.models.es.value_info_es import ValueInfoEs
@@ -14,7 +15,6 @@ from app.repositories.mysql.meta_mysql_repository import MetaMysqlRepository
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
 from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
 from app.utils.uuid_util import get_confirm_uuid
-from app.conf.app_config import app_config
 
 """
 构建元数据知识库的业务类

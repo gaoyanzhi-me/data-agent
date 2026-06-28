@@ -1,6 +1,8 @@
 # 负责定义FastAPI生命周期事件
 from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
+
 from app.clients.embedding_client_manager import embedding_manager
 from app.clients.es_client_manager import es_client_manager
 from app.clients.mysql_client_manager import mysql_client_manager_meta, mysql_client_manager_dw
