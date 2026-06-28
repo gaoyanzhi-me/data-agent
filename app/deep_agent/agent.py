@@ -15,8 +15,8 @@ from __future__ import annotations
 from typing import Optional
 
 from deepagents import create_deep_agent
-from langchain_openai import ChatOpenAI
 
+from app.clients.ai_clients import AIClients
 from app.deep_agent.config import DeepAgentConfig
 from app.deep_agent.prompts import get_system_prompt
 from app.deep_agent.sub_agents import (
@@ -47,12 +47,9 @@ def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None):
     if config is None:
         config = DeepAgentConfig.from_app_config()
 
-    # 1. 创建主 Agent 的 LLM 实例
-    model = ChatOpenAI(
-        model=config.model_name,
-        openai_api_base=config.openai_api_base,
-        openai_api_key=config.api_key,
-        temperature=config.temperature,
+    # 1. 创建主 Agent 的 LLM 实例（复用 AIClients 单例）
+    model = AIClients.get_llm_client(
+        response_format=False,
         max_tokens=config.max_tokens,
     )
 

@@ -26,16 +26,21 @@ async def search_columns_tool(query: str, limit: int = 10) -> str:
         query: 字段描述或关键词
         limit: 返回结果数量上限（默认 10）
     """
-    # 1. 向量化查询文本
-    embedding = await embedding_manager.vectorization(query)
+    try:
+        # 1. 向量化查询文本
+        embedding = await embedding_manager.vectorization(query)
 
-    # 2. 调用 Qdrant 检索
-    repo = ColumnQdrantRepository()
-    results = await repo.search(
-        embedding=embedding,
-        score_threshold=0.5,  # 降低阈值，让 Sub-Agent 自行过滤
-        limit=limit,
-    )
+        # 2. 调用 Qdrant 检索
+        repo = ColumnQdrantRepository()
+        results = await repo.search(
+            embedding=embedding,
+            score_threshold=0.5,  # 降低阈值，让 Sub-Agent 自行过滤
+            limit=limit,
+        )
+    except ConnectionError as e:
+        return f"[ERROR] Qdrant 连接失败，无法检索字段: {e}"
+    except Exception as e:
+        return f"[ERROR] 字段检索异常: {type(e).__name__}: {e}"
 
     # 3. 格式化为 LLM 友好的 Markdown
     if not results:

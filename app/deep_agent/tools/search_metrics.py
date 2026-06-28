@@ -26,15 +26,20 @@ async def search_metrics_tool(query: str, limit: int = 10) -> str:
         query: 指标描述或关键词
         limit: 返回结果数量上限（默认 10）
     """
-    # 1. 向量化查询文本
-    embedding = await embedding_manager.vectorization(query)
+    try:
+        # 1. 向量化查询文本
+        embedding = await embedding_manager.vectorization(query)
 
-    # 2. 调用 Qdrant 检索
-    repo = MetricQdrantRepository()
-    results = await repo.search_embedding(
-        embedding=embedding,
-        limit=limit,
-    )
+        # 2. 调用 Qdrant 检索
+        repo = MetricQdrantRepository()
+        results = await repo.search_embedding(
+            embedding=embedding,
+            limit=limit,
+        )
+    except ConnectionError as e:
+        return f"[ERROR] Qdrant 连接失败，无法检索指标: {e}"
+    except Exception as e:
+        return f"[ERROR] 指标检索异常: {type(e).__name__}: {e}"
 
     # 3. 格式化为 LLM 友好的 Markdown
     if not results:

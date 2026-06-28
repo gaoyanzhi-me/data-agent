@@ -26,8 +26,12 @@ async def get_db_context_tool() -> str:
     """
     repo = DwMySQLRepository()
     
-    # 获取数据库信息
-    db_info = await repo.get_db_info()
+    try:
+        db_info = await repo.get_db_info()
+    except ConnectionError as e:
+        return f"[ERROR] MySQL dw 库连接失败，无法获取数据库信息: {e}"
+    except Exception as e:
+        return f"[ERROR] 获取数据库信息异常: {type(e).__name__}: {e}"
     
     # 获取当前日期信息
     now = datetime.now()

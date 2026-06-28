@@ -10,9 +10,9 @@
 
 from __future__ import annotations
 
-from langchain_core.messages import SystemMessage, HumanMessage
 from langchain_core.tools import tool
 
+from app.clients.ai_clients import AIClients
 from app.conf.app_config import app_config
 
 # ============================================================
@@ -72,24 +72,20 @@ async def extract_keywords_tool(query: str) -> str:
     """
     llm_config = app_config.llm
 
-    # 构建消息
+    # 构建消息（JSONL 微调格式：role: system / role: user）
     messages = [
-        SystemMessage(content=EXTRACT_KEYWORDS_SYSTEM),
-        HumanMessage(content=EXTRACT_KEYWORDS_USER.format(user_question=query)),
+        {"role": "system", "content": EXTRACT_KEYWORDS_SYSTEM},
+        {"role": "user", "content": EXTRACT_KEYWORDS_USER.format(user_question=query)},
     ]
 
-    # 调用 LLM（使用 ChatOpenAI 兼容接口，实际是 DeepSeek）
-    from langchain_openai import ChatOpenAI
+    # 调用 LLM（复用 AIClients 单例，response_format=True 启用 JSON 模式）
+    model = AIClients.get_llm_client(response_format=True, max_tokens=1024)
 
-    model = ChatOpenAI(
-        model=llm_config.model_name,
-        openai_api_base=llm_config.openai_api_base,
-        openai_api_key=llm_config.api_key,
-        temperature=0.0,
-        max_tokens=1024,
-    )
+    try:
+        response = await model.ainvoke(messages)
+    except Exception as e:
+        return f"[ERROR] LLM API 调用失败，无法提取关键词: {type(e).__name__}: {e}"
 
-    response = await model.ainvoke(messages)
     content = response.content.strip()
 
     # 验证输出是合法 JSON（包含 keywords 字段）
@@ -104,8 +100,7 @@ async def extract_keywords_tool(query: str) -> str:
 
     return content
 
-
 # 注意：此 Tool 与三个 recall Sub-Agent 完全解耦。
 # 主 Agent 的 System Prompt 需明确：
 #   "extract_keywords 的结果仅用于 filter/generate/correct 阶段，
-#    不喂给 column-recaller / metric-recaller / value-recaller Sub-Agent"
+#    不喂给 column-recaller / metric-recaller / value-recaller Sub-Agent 避免关键词噪音"

@@ -25,13 +25,18 @@ async def search_values_tool(keyword: str, limit: int = 10) -> str:
         keyword: 字段取值关键词（如地名、产品名、客户名）
         limit: 返回结果数量上限（默认 10）
     """
-    # 调用 ES 全文检索
-    repo = ValueESRepository()
-    results = await repo.search_value(
-        keyword=keyword,
-        threshold=0.5,  # 降低阈值，让 Sub-Agent 自行过滤
-        limit=limit,
-    )
+    try:
+        # 调用 ES 全文检索
+        repo = ValueESRepository()
+        results = await repo.search_value(
+            keyword=keyword,
+            threshold=0.5,  # 降低阈值，让 Sub-Agent 自行过滤
+            limit=limit,
+        )
+    except ConnectionError as e:
+        return f"[ERROR] Elasticsearch 连接失败，无法检索取值 '{keyword}': {e}"
+    except Exception as e:
+        return f"[ERROR] 取值检索异常: {type(e).__name__}: {e}"
 
     # 格式化为 LLM 友好的 Markdown
     if not results:

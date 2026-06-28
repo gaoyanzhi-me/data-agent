@@ -9,75 +9,75 @@ from app.core.log import logger
 
 
 class AIClients():
-    """AI 模型类客户端"""
+    """AI 模型类客户端（单例模式，按参数组合分别缓存）。"""
 
+    # ── OpenAI（非聊天，保留）──────────────────────────────────
     _openai_client: Optional[OpenAI] = None
     _openai_lock = threading.Lock()
 
-    _openai_llm_response_text_client: Optional[ChatOpenAI] = None
-    _openai_llm_response_text_lock = threading.Lock()
+    # ── ChatOpenAI（按 (response_format, max_tokens) 缓存）────
+    _llm_instances: dict[tuple, ChatOpenAI] = {}
+    _llm_lock = threading.Lock()
 
-    _openai_llm_response_json_client: Optional[ChatOpenAI] = None
-    _openai_llm_response_json_lock = threading.Lock()
-
-    # ── LLM ──
+    # ── LLM ────────────────────────────────────────────────────
     @classmethod
-    def get_llm_client(cls, response_format: bool = True) -> ChatOpenAI:
-        if response_format:
-            return cls._get_or_create("_openai_llm_response_json_client", cls._openai_llm_response_json_lock,
-                                      lambda: cls._create_llm_client(response_format))
-        else:
-            return cls._get_or_create("_openai_llm_response_text_client", cls._openai_llm_response_text_lock,
-                                      lambda: cls._create_llm_client(response_format))
+    def get_llm_client(
+        cls,
+        response_format: bool = True,
+        max_tokens: Optional[int] = None,
+    ) -> ChatOpenAI:
+        """获取 ChatOpenAI 客户端单例。
 
-    # ── LLM ──
+        按 ``(response_format, max_tokens)`` 分别缓存，
+        相同参数组合只创建一次。
+
+        参数：
+            response_format: 是否启用 JSON 输出模式
+            max_tokens: 最大输出 token 数（None 表示不限制）
+
+        返回：
+            缓存的 ChatOpenAI 实例
+        """
+        key = (response_format, max_tokens)
+        with cls._llm_lock:
+            if key not in cls._llm_instances:
+                cls._llm_instances[key] = cls._create_llm_client(
+                    response_format, max_tokens,
+                )
+            return cls._llm_instances[key]
+
     @classmethod
-    def _create_llm_client(cls, response_format) -> ChatOpenAI:
+    def _create_llm_client(
+        cls,
+        response_format: bool,
+        max_tokens: Optional[int],
+    ) -> ChatOpenAI:
+        """创建 ChatOpenAI 实例。"""
         try:
             api_key = app_config.llm.api_key
             base_url = app_config.llm.openai_api_base
             model_name = app_config.llm.model_name
 
-            model_kwargs = {}
+            kwargs: dict = {}
             if response_format:
-                model_kwargs['response_format'] = {"type": "json_object"}
+                kwargs["model_kwargs"] = {
+                    "response_format": {"type": "json_object"}
+                }
+            if max_tokens is not None:
+                kwargs["max_tokens"] = max_tokens
 
-            llm_client = ChatOpenAI(
+            client = ChatOpenAI(
                 model_name=model_name,
                 temperature=0,
                 openai_api_key=api_key,
                 openai_api_base=base_url,
-                model_kwargs=model_kwargs
+                **kwargs,
             )
-            logger.info(f"OpenAI LLM 客户端初始化成功")
-            return llm_client
+            logger.info(
+                "OpenAI LLM 客户端初始化成功 "
+                f"(response_format={response_format}, max_tokens={max_tokens})"
+            )
+            return client
 
         except Exception as e:
             raise ConnectionError(f"OpenAI 连接失败: {e}") from e
-
-    @classmethod
-    def _get_or_create(cls, attr_name: str, lock: threading.Lock, factory):
-        """
-        双重检查锁的通用模板。
-        Args:
-            attr_name: 类属性名（如 "_minio_client"）
-            lock: 对应的线程锁
-            factory: 无参工厂函数，返回客户端实例
-
-        Returns:
-            缓存的或新创建的客户端实例
-        """
-        # 第一次检查（无锁，快速路径）
-        instance = getattr(cls, attr_name, None)
-        if instance is not None:
-            return instance
-
-        with lock:
-            # 第二次检查（持锁，防并发重复创建）
-            instance = getattr(cls, attr_name, None)
-            if instance is not None:
-                return instance
-
-            instance = factory()
-            setattr(cls, attr_name, instance)
-            return instance
