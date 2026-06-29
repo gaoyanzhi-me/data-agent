@@ -42,6 +42,19 @@ STAGE_MAP: dict[str, str] = {
     "search_values_tool": "全文检索字段取值",
 }
 
+# deepagents 内置/中间件工具名称，不应泄露到前端 SSE
+_INTERNAL_TOOL_NAMES = frozenset({
+    # 文件系统工具（FileSystemMiddleware）
+    "ls",
+    "glob",
+    "grep",
+    "read_file",
+    "write_file",
+    "edit_file",
+    # TODO 清单工具（TodoListMiddleware）
+    "write_todos",
+})
+
 # deepagents 内部节点名称，不应出现在日志里
 _INTERNAL_CHAIN_NAMES = frozenset({
     "LangGraph",
@@ -135,7 +148,7 @@ class QueryService:
         try:
             async for event in agent.astream_events(
                 input={"messages": [{"role": "user", "content": user_query}]},
-                config={"recursion_limit": self._config.recursion_limit},
+                config={},  # 不覆盖 recursion_limit，使用 deepagents 内置默认值（1000）
                 version="v2",
             ):
                 sse_line = self._map_event(event)
@@ -173,6 +186,9 @@ class QueryService:
 
         # ---- Tool 开始 ----
         if event_type == "on_tool_start":
+            # 过滤 deepagents 内部工具（ls/glob/grep 等），不向前端推送
+            if tool_name in _INTERNAL_TOOL_NAMES:
+                return None
             # 特殊处理：task 工具（Sub-Agent 调度），提取实际子 Agent 名称
             if tool_name == "task":
                 subagent_type = _extract_subagent_type(data)
@@ -195,6 +211,9 @@ class QueryService:
 
         # ---- Tool 完成 ----
         if event_type == "on_tool_end":
+            # 过滤 deepagents 内部工具（ls/glob/grep 等），不向前端推送
+            if tool_name in _INTERNAL_TOOL_NAMES:
+                return None
             start_time = self._tool_start_times.pop((tool_name, run_id), None)
             elapsed = f"{time.time() - start_time:.1f}s" if start_time else "?"
 

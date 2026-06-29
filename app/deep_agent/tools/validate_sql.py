@@ -8,10 +8,24 @@
 
 from __future__ import annotations
 
+import re
+
 from langchain_core.tools import tool
 
 from app.clients.mysql_client_manager import mysql_client_manager_dw
 from app.repositories.mysql.dw_mysql_repository import DwMySQLRepository
+
+
+def _extract_sql(text: str) -> str:
+    """从 LLM 输出中提取纯 SQL 语句。"""
+    text = text.strip()
+    m = re.search(r'```sql\s*\n?(.*?)\n?\s*```', text, re.DOTALL | re.IGNORECASE)
+    if m:
+        return m.group(1).strip()
+    m = re.search(r'```\s*\n?(.*?)\n?\s*```', text, re.DOTALL)
+    if m:
+        return m.group(1).strip()
+    return text
 
 
 @tool
@@ -25,7 +39,9 @@ async def validate_sql_tool(sql: str) -> str:
     参数：
         sql: 待校验的 SQL 语句
     """
-    # 清理 SQL
+    # 从可能的 markdown 代码块中提取纯 SQL
+    sql = _extract_sql(sql)
+    # 清理尾部多余字符
     sql = sql.strip().rstrip(";")
     
     # 安全检查：只允许 SELECT
