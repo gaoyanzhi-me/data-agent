@@ -15,7 +15,6 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Query as QueryParam
 from pydantic import BaseModel, Field
-
 from starlette.responses import StreamingResponse
 
 from app.api.schemas.query_schema import QuerySchema

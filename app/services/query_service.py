@@ -17,7 +17,6 @@ import time
 from typing import AsyncGenerator, Dict, Optional
 
 from app.core.log import logger  # 使用已配置 patch + handler 的 logger，而非裸 loguru
-
 from app.deep_agent.agent import create_nl2sql_agent
 from app.deep_agent.config import DeepAgentConfig
 
