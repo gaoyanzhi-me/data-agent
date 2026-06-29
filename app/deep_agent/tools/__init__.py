@@ -4,7 +4,7 @@
 - extract_keywords：从用户问题中提取关键词（独立 Tool）
 - search_columns：Qdrant 向量检索字段（供 column-recaller Sub-Agent 使用）
 - search_metrics：Qdrant 向量检索指标（供 metric-recaller Sub-Agent 使用）
-- search_values：ES 全文检索字段取值（供 value-recaller Sub-Agent 使用）
+- search_values：ES 全文检索字段取值（主 Agent 直接工具，一次查询一次 ES 请求）
 - get_table_schema：获取表结构信息
 - get_db_context：获取数据库环境信息
 - validate_sql：EXPLAIN 校验 SQL 语法

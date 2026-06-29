@@ -199,7 +199,7 @@ Agent 应将中间结果写入虚拟文件系统，供后续步骤引用：
 |----------|------|--------|------|
 | `/retrieved_columns.md` | 字段召回精炼摘要 | column-recaller Sub-Agent | Markdown 表格 |
 | `/retrieved_metrics.md` | 指标召回精炼摘要 | metric-recaller Sub-Agent | Markdown 表格 |
-| `/retrieved_values.md` | 取值召回精炼摘要 | value-recaller Sub-Agent | Markdown 表格 |
+| `/retrieved_values.md` | 取值召回精炼摘要 | 主 Agent（search_values 工具） | Markdown 表格 |
 | `/retrieved_info.md` | 三路合并 + 过滤结果 | 主 Agent | Markdown 文档 |
 | `/generated_sql.sql` | 最终生成的 SQL | 主 Agent | 纯 SQL 文本 |
 

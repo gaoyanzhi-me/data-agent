@@ -1,4 +1,7 @@
-# 导入FastAPI核心类
+# loguru 全局配置必须在所有 app 子模块导入之前完成
+# 否则子模块中的 logger.info() 会使用未配置的默认格式
+import app.core.log  # noqa: F401 — 副作用导入，配置 loguru 全局 format/sink
+
 import uuid
 
 import uvicorn

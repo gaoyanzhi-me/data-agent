@@ -24,7 +24,7 @@ class DeepAgentConfig:
     
     # Agent 配置
     max_turns: int = 20  # 最大 Agent 循环轮数（防止无限循环）
-    recursion_limit: int = 30  # LangGraph 图执行步数上限（精简后 30 足够）
+    recursion_limit: int = 60  # LangGraph 图执行步数上限（deepagents Sub-Agent 调度消耗大）
     interrupt_on: dict = field(default_factory=lambda: {"execute_sql": True})
     
     # 长期记忆配置（暂不启用 → Phase 4 预留）
@@ -47,28 +47,13 @@ class DeepAgentConfig:
     
     @classmethod
     def from_app_config(cls) -> DeepAgentConfig:
-        """从 app_config 加载配置"""
+        """从 app_config 加载配置。仅覆盖来自 YAML 的字段，其余使用类默认值。"""
         from app.conf.app_config import app_config as _app_config
         
         return cls(
             model_name=_app_config.llm.model_name,
             openai_api_base=_app_config.llm.openai_api_base,
             api_key=_app_config.llm.api_key,
-            temperature=0.0,
-            max_tokens=4096,
-            max_turns=20,
-            recursion_limit=30,
-            interrupt_on={"execute_sql": True},
-            enable_memory=False,
-            memory_store_type="memory",
-            memory_store_path="",
-            use_virtual_filesystem=False,
-            context_max_tokens=16000,
-            file_workspace="/workspace",
-            enable_sub_agents=True,
-            sub_agent_max_turns=2,
-            recall_top_k=10,
-            score_threshold=0.5,
         )
 
 

@@ -44,6 +44,24 @@ class MetaMysqlRepository:
         )
         return result.scalars().all()
 
+    async def get_columns_by_table_ids(self, table_ids: list[str]) -> dict[str, list[ColumnInfoMySQL]]:
+        """批量根据多个表ID获取字段，一次SQL查询返回全部。
+
+        :param table_ids: 表ID列表
+        :return: {table_id: [ColumnInfoMySQL, ...]}
+        """
+        if not table_ids:
+            return {}
+        result = await self.session.execute(
+            select(ColumnInfoMySQL).where(ColumnInfoMySQL.table_id.in_(table_ids))
+        )
+        columns = result.scalars().all()
+        # 按 table_id 分组
+        grouped: dict[str, list[ColumnInfoMySQL]] = {}
+        for col in columns:
+            grouped.setdefault(col.table_id, []).append(col)
+        return grouped
+
     async def get_column_info_by_id(self, id: str) -> ColumnInfoMySQL:
         """
         根据字段id查询列对象信息

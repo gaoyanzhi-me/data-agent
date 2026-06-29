@@ -1,3 +1,5 @@
+import asyncio
+
 from elasticsearch import AsyncElasticsearch
 
 from app.models.es.value_info_es import ValueInfoEs
@@ -58,6 +60,26 @@ class ValueESRepository:
             size=limit,
         )
         return [hit["_source"] for hit in result["hits"]["hits"]]
+
+    async def search_values_batch(
+        self, keywords: list[str], threshold: float = 0.6, limit: int = 10
+    ) -> dict[str, list[ValueInfoEs]]:
+        """批量检索多个关键词，并行发出 ES 请求。
+
+        :param keywords: 多个检索关键词
+        :param threshold: 最低相关性分数
+        :param limit: 每个关键词返回结果数量上限
+        :return: {keyword: [ValueInfoEs, ...]}
+        """
+        async def _search_one(kw: str) -> tuple[str, list[ValueInfoEs]]:
+            results = await self.search_value(
+                keyword=kw, threshold=threshold, limit=limit
+            )
+            return kw, results
+
+        tasks = [_search_one(kw) for kw in keywords]
+        gathered = await asyncio.gather(*tasks)
+        return dict(gathered)
 
     async def upsert_values(self, value_infos: list[ValueInfoEs], batch_size: int = 20):
         """

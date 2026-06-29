@@ -4,8 +4,9 @@
 组装所有 Tool 和 Sub-Agent，配置 System Prompt 和中断策略。
 
 核心架构：
-- 主 Agent：DeepSeek-V4-Pro LLM + 5 个 Tool + 4 个 Sub-Agent
-- 四路 LLM（extract_keywords + 3 个召回 Sub-Agent）全并行执行 + 1 路 SQL 生成 Sub-Agent
+- 主 Agent：DeepSeek-V4-Pro LLM + 6 个 Tool + 3 个 Sub-Agent
+- 三路 LLM（extract_keywords + 2 个召回 Sub-Agent）全并行执行 + 1 路 SQL 生成 Sub-Agent
+- search_values 作为主 Agent 直接工具（不通过 Sub-Agent），一次查询一次 ES 请求
 - 长期记忆保留但不启用（memory=None），每次 invoke() 创建全新上下文
 - execute_sql 执行前需要人工审批（interrupt_on）
 """
@@ -23,10 +24,10 @@ from app.deep_agent.sub_agents import (
     column_recaller_def,
     metric_recaller_def,
     sql_generator_def,
-    value_recaller_def,
 )
 from app.deep_agent.tools import (
     extract_keywords_tool,
+    search_values_tool,
     get_table_schema_tool,
     get_db_context_tool,
     validate_sql_tool,
@@ -61,7 +62,8 @@ def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None, interrupt_on: 
     # 2. 组装主 Agent 的 Tool（不包含 Sub-Agent）
     #    三个 Sub-Agent 通过 subagents 参数注册，由 deepagents 内置 task 工具调度
     tools = [
-        extract_keywords_tool,      # 关键词提取 Tool（第4路 LLM，与3个Sub-Agent并行）
+        extract_keywords_tool,      # 关键词提取 Tool（与 Sub-Agent 并行）
+        search_values_tool,         # ES 全文检索字段取值（主 Agent 直接调用，一次查询一次 ES 请求）
         get_table_schema_tool,      # 表结构查询 Tool
         get_db_context_tool,        # 数据库环境 Tool
         validate_sql_tool,          # SQL 校验 Tool（EXPLAIN）
@@ -71,10 +73,11 @@ def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None, interrupt_on: 
     # 3. 组装 Sub-Agent 定义
     #    deepagents 会在主 Agent 的 task 工具中注入这些 Sub-Agent
     #    每个 Sub-Agent 拥有独立的 LLM 上下文和工具集
+    #    ⚠️ search_values 不再通过 value-recaller Sub-Agent —— 它作为主 Agent 直接工具，
+    #    避免 Sub-Agent LLM 循环调用导致 ES 请求爆炸
     subagents = [
         column_recaller_def,       # 字段召回 Sub-Agent（独立 LLM + Qdrant）
         metric_recaller_def,       # 指标召回 Sub-Agent（独立 LLM + Qdrant）
-        value_recaller_def,        # 取值召回 Sub-Agent（独立 LLM + ES）
         sql_generator_def,         # SQL 生成 Sub-Agent（独立 LLM + 表结构/校验）
     ]
 
