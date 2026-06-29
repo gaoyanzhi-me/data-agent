@@ -33,19 +33,23 @@ from app.deep_agent.tools import (
 )
 
 
-def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None):
+def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None, interrupt_on: Optional[dict] = None):
     """创建 NL2SQL Deep Agent 实例。
 
     组装所有 Tool 和 Sub-Agent，配置 System Prompt 和中断策略。
 
     参数：
         config: DeepAgentConfig 实例。为 None 时从 app_config 加载。
+        interrupt_on: 中断配置。为 None 时使用默认配置（execute_sql 需审批）。
+                      测试时可传入 {} 禁用中断。
 
     返回：
         deepagents Agent 实例（可调用，支持 astream_events）
     """
     if config is None:
         config = DeepAgentConfig.from_app_config()
+    if interrupt_on is None:
+        interrupt_on = {"execute_sql": True}
 
     # 1. 创建主 Agent 的 LLM 实例（复用 AIClients 单例）
     model = AIClients.get_llm_client(
@@ -75,18 +79,26 @@ def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None):
     # 4. 获取 System Prompt
     system_prompt = get_system_prompt()
 
-    # 5. 创建 Agent
-    #    - interrupt_on: execute_sql 执行前需要人工审批
+    # 5. 技能目录（渐进式加载的行为策略）
+    #    使用相对路径引用项目根目录下的 skills/ 目录
+    import os
+    skills_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+        "skills",
+    )
+    skills = [os.path.join(skills_path, "nl2sql"), os.path.join(skills_path, "sql-quality")]
+
+    # 6. 创建 Agent
+    #    - interrupt_on: execute_sql 执行前需要人工审批（测试时可禁用）
     #    - memory: 长期记忆暂不启用（每次 invoke() 创建全新上下文）
-    #    - skills: Phase 2 通过 skills/ 目录注入
     agent = create_deep_agent(
         model=model,
         tools=tools,
         system_prompt=system_prompt,
         subagents=subagents,
-        interrupt_on={"execute_sql": True},
+        interrupt_on=interrupt_on,
         memory=None,               # 长期记忆：保留但不启用
-        skills=None,               # Phase 2 启用
+        skills=skills,             # Phase 2 启用两个技能
     )
 
     return agent

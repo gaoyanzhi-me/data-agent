@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from langchain_core.tools import tool
 
+from app.clients.mysql_client_manager import mysql_client_manager_meta
 from app.repositories.mysql.meta_mysql_repository import MetaMysqlRepository
 
 
@@ -26,14 +27,20 @@ async def get_table_schema_tool(table_name: str = "") -> str:
     参数：
         table_name: 表名（可选）。不提供时列出所有表。
     """
-    repo = MetaMysqlRepository()
-    
-    try:
-        tables = await repo.get_all_tables()
-    except ConnectionError as e:
-        return f"[ERROR] MySQL meta 库连接失败，无法获取表结构: {e}"
-    except Exception as e:
-        return f"[ERROR] 获取表列表异常: {type(e).__name__}: {e}"
+    # 确保 MySQL 连接已初始化
+    if mysql_client_manager_meta.session_factory is None:
+        mysql_client_manager_meta.init()
+
+    # 从 session_factory 获取 session
+    async with mysql_client_manager_meta.session_factory() as session:
+        repo = MetaMysqlRepository(session)
+
+        try:
+            tables = await repo.get_all_tables()
+        except ConnectionError as e:
+            return f"[ERROR] MySQL meta 库连接失败，无法获取表结构: {e}"
+        except Exception as e:
+            return f"[ERROR] 获取表列表异常: {type(e).__name__}: {e}"
     
     if not table_name:
         # 返回所有表列表
@@ -53,10 +60,13 @@ async def get_table_schema_tool(table_name: str = "") -> str:
         available = ", ".join([t.name for t in tables])
         return f"未找到表 '{table_name}'。可用表：{available}"
     
-    try:
-        columns = await repo.get_columns_by_table(target_table.id)
-    except Exception as e:
-        return f"[ERROR] 获取表 '{table_name}' 的字段信息异常: {type(e).__name__}: {e}"
+    # 需要新的 session 来查询 columns
+    async with mysql_client_manager_meta.session_factory() as session:
+        repo = MetaMysqlRepository(session)
+        try:
+            columns = await repo.get_columns_by_table(target_table.id)
+        except Exception as e:
+            return f"[ERROR] 获取表 '{table_name}' 的字段信息异常: {type(e).__name__}: {e}"
     
     # 格式化为 Markdown 表格
     lines = [

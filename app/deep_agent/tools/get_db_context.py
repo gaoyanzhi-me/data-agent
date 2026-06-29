@@ -12,6 +12,7 @@ from datetime import datetime
 
 from langchain_core.tools import tool
 
+from app.clients.mysql_client_manager import mysql_client_manager_dw
 from app.repositories.mysql.dw_mysql_repository import DwMySQLRepository
 
 
@@ -24,15 +25,21 @@ async def get_db_context_tool() -> str:
 
     无需输入参数。
     """
-    repo = DwMySQLRepository()
-    
-    try:
-        db_info = await repo.get_db_info()
-    except ConnectionError as e:
-        return f"[ERROR] MySQL dw 库连接失败，无法获取数据库信息: {e}"
-    except Exception as e:
-        return f"[ERROR] 获取数据库信息异常: {type(e).__name__}: {e}"
-    
+    # 确保 MySQL 连接已初始化
+    if mysql_client_manager_dw.session_factory is None:
+        mysql_client_manager_dw.init()
+
+    # 从 session_factory 获取 session
+    async with mysql_client_manager_dw.session_factory() as session:
+        repo = DwMySQLRepository(session)
+
+        try:
+            db_info = await repo.get_db_info()
+        except ConnectionError as e:
+            return f"[ERROR] MySQL dw 库连接失败，无法获取数据库信息: {e}"
+        except Exception as e:
+            return f"[ERROR] 获取数据库信息异常: {type(e).__name__}: {e}"
+
     # 获取当前日期信息
     now = datetime.now()
     date_info = {
@@ -43,7 +50,7 @@ async def get_db_context_tool() -> str:
         "month": now.month,
         "day": now.day,
     }
-    
+
     # 格式化为 Markdown
     lines = [
         "## 数据库环境信息\n",
@@ -59,7 +66,7 @@ async def get_db_context_tool() -> str:
         "- 表名和字段名使用反引号包裹（如有特殊字符）",
         "- 时间相关查询请基于当前日期计算",
     ]
-    
+
     return "\n".join(lines)
 
 

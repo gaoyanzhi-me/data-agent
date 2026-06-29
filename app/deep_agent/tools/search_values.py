@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from langchain_core.tools import tool
 
+from app.clients.es_client_manager import es_client_manager
 from app.repositories.es.value_es_repository import ValueESRepository
 
 
@@ -26,8 +27,12 @@ async def search_values_tool(keyword: str, limit: int = 10) -> str:
         limit: 返回结果数量上限（默认 10）
     """
     try:
+        # 确保 ES 连接已初始化
+        if es_client_manager.client is None:
+            es_client_manager.init()
+
         # 调用 ES 全文检索
-        repo = ValueESRepository()
+        repo = ValueESRepository(es_client_manager.client)
         results = await repo.search_value(
             keyword=keyword,
             threshold=0.5,  # 降低阈值，让 Sub-Agent 自行过滤

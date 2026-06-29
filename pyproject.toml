@@ -19,6 +19,15 @@ dependencies = [
     "langgraph==1.0.7",
     "loguru==0.7.3",
     "omegaconf==2.3.0",
+    "pytest>=9.1.1",
+    "pytest-asyncio>=0.23.0,<0.25.0",
     "qdrant-client==1.16.2",
     "sqlalchemy==2.0.46",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+markers = [
+    "e2e: End-to-end tests requiring external services (LLM, MySQL, Qdrant, ES)",
+    "slow: Slow tests (>5s) that should be excluded from fast test suites",
 ]

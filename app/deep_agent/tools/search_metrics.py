@@ -10,6 +10,7 @@ from __future__ import annotations
 from langchain_core.tools import tool
 
 from app.clients.embedding_client_manager import embedding_manager
+from app.clients.qdrant_client_manager import qdrant_client_manager
 from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
 
 
@@ -30,8 +31,12 @@ async def search_metrics_tool(query: str, limit: int = 10) -> str:
         # 1. 向量化查询文本
         embedding = await embedding_manager.vectorization(query)
 
-        # 2. 调用 Qdrant 检索
-        repo = MetricQdrantRepository()
+        # 2. 获取 Qdrant client（每次新建，避免 event loop 绑定问题）
+        from app.clients.qdrant_client_manager import qdrant_client_manager
+        qdrant_client = qdrant_client_manager.get_client()
+
+        # 3. 调用 Qdrant 检索
+        repo = MetricQdrantRepository(qdrant_client)
         results = await repo.search_embedding(
             embedding=embedding,
             limit=limit,
@@ -40,8 +45,14 @@ async def search_metrics_tool(query: str, limit: int = 10) -> str:
         return f"[ERROR] Qdrant 连接失败，无法检索指标: {e}"
     except Exception as e:
         return f"[ERROR] 指标检索异常: {type(e).__name__}: {e}"
+    finally:
+        # 4. 关闭 Qdrant client（释放 aiohttp 连接）
+        try:
+            await qdrant_client.close()
+        except Exception:
+            pass
 
-    # 3. 格式化为 LLM 友好的 Markdown
+    # 4. 格式化为 LLM 友好的 Markdown
     if not results:
         return "未找到匹配指标"
 

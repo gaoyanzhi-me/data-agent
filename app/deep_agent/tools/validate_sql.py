@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from langchain_core.tools import tool
 
+from app.clients.mysql_client_manager import mysql_client_manager_dw
 from app.repositories.mysql.dw_mysql_repository import DwMySQLRepository
 
 
@@ -31,35 +32,41 @@ async def validate_sql_tool(sql: str) -> str:
     if not sql.upper().startswith("SELECT"):
         return "❌ SQL 校验失败：仅允许 SELECT 查询"
     
-    repo = DwMySQLRepository()
+    # 确保 MySQL 连接已初始化
+    if mysql_client_manager_dw.session_factory is None:
+        mysql_client_manager_dw.init()
     
-    try:
-        # 调用 EXPLAIN
-        await repo.validate_sql(sql)
+    # 从 session_factory 获取 session
+    async with mysql_client_manager_dw.session_factory() as session:
+        repo = DwMySQLRepository(session)
         
-        # 获取执行计划详情
-        from sqlalchemy import text
-        result = await repo.session.execute(text(f"EXPLAIN {sql}"))
-        plan = result.fetchall()
-        
-        # 格式化执行计划
-        lines = ["✅ SQL 语法校验通过\n", "## 执行计划\n"]
-        
-        if plan:
-            # 获取列名
-            columns = result.keys()
-            lines.append("| " + " | ".join(columns) + " |")
-            lines.append("|" + "|".join(["---"] * len(columns)) + "|")
+        try:
+            # 调用 EXPLAIN
+            await repo.validate_sql(sql)
             
-            for row in plan:
-                lines.append("| " + " | ".join(str(v) for v in row) + " |")
-        else:
-            lines.append("无执行计划详情")
+            # 获取执行计划详情
+            from sqlalchemy import text
+            result = await session.execute(text(f"EXPLAIN {sql}"))
+            plan = result.fetchall()
+            
+            # 格式化执行计划
+            lines = ["✅ SQL 语法校验通过\n", "## 执行计划\n"]
+            
+            if plan:
+                # 获取列名
+                columns = result.keys()
+                lines.append("| " + " | ".join(columns) + " |")
+                lines.append("|" + "|".join(["---"] * len(columns)) + "|")
+                
+                for row in plan:
+                    lines.append("| " + " | ".join(str(v) for v in row) + " |")
+            else:
+                lines.append("无执行计划详情")
+            
+            return "\n".join(lines)
         
-        return "\n".join(lines)
-    
-    except Exception as e:
-        return f"❌ SQL 校验失败：{str(e)}"
+        except Exception as e:
+            return f"❌ SQL 校验失败：{str(e)}"
 
 
 __all__ = ["validate_sql_tool"]

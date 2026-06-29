@@ -32,6 +32,18 @@ class MetaMysqlRepository:
         for info in column_metric_infos:
             await self.session.merge(info)
 
+    async def get_all_tables(self) -> list[TableInfoMySQL]:
+        """获取所有表信息。"""
+        result = await self.session.execute(select(TableInfoMySQL))
+        return result.scalars().all()
+
+    async def get_columns_by_table(self, table_id: str) -> list[ColumnInfoMySQL]:
+        """根据表ID获取该表的所有字段（全量，不限于主外键）。"""
+        result = await self.session.execute(
+            select(ColumnInfoMySQL).where(ColumnInfoMySQL.table_id == table_id)
+        )
+        return result.scalars().all()
+
     async def get_column_info_by_id(self, id: str) -> ColumnInfoMySQL:
         """
         根据字段id查询列对象信息

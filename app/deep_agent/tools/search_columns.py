@@ -10,6 +10,7 @@ from __future__ import annotations
 from langchain_core.tools import tool
 
 from app.clients.embedding_client_manager import embedding_manager
+from app.clients.qdrant_client_manager import qdrant_client_manager
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
 
 
@@ -30,19 +31,29 @@ async def search_columns_tool(query: str, limit: int = 10) -> str:
         # 1. 向量化查询文本
         embedding = await embedding_manager.vectorization(query)
 
-        # 2. 调用 Qdrant 检索
-        repo = ColumnQdrantRepository()
+        # 2. 获取 Qdrant client（每次新建，避免 event loop 绑定问题）
+        from app.clients.qdrant_client_manager import qdrant_client_manager
+        qdrant_client = qdrant_client_manager.get_client()
+
+        # 3. 调用 Qdrant 检索
+        repo = ColumnQdrantRepository(qdrant_client)
         results = await repo.search(
             embedding=embedding,
-            score_threshold=0.5,  # 降低阈值，让 Sub-Agent 自行过滤
+            score_threshold=0.5,
             limit=limit,
         )
     except ConnectionError as e:
         return f"[ERROR] Qdrant 连接失败，无法检索字段: {e}"
     except Exception as e:
         return f"[ERROR] 字段检索异常: {type(e).__name__}: {e}"
+    finally:
+        # 4. 关闭 Qdrant client（释放 aiohttp 连接）
+        try:
+            await qdrant_client.close()
+        except Exception:
+            pass
 
-    # 3. 格式化为 LLM 友好的 Markdown
+    # 4. 格式化为 LLM 友好的 Markdown
     if not results:
         return "未找到匹配字段"
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from langchain_core.tools import tool
 
+from app.clients.mysql_client_manager import mysql_client_manager_dw
 from app.repositories.mysql.dw_mysql_repository import DwMySQLRepository
 
 
@@ -35,19 +36,25 @@ async def execute_sql_tool(sql: str) -> str:
     if not sql.upper().startswith("SELECT"):
         return "❌ 错误：仅允许 SELECT 查询。不支持 INSERT/UPDATE/DELETE/ALTER。"
     
-    repo = DwMySQLRepository()
+    # 确保 MySQL 连接已初始化
+    if mysql_client_manager_dw.session_factory is None:
+        mysql_client_manager_dw.init()
     
-    # 1. 先校验 SQL
-    try:
-        await repo.validate_sql(sql)
-    except Exception as e:
-        return f"❌ SQL 校验失败，未执行：{str(e)}"
-    
-    # 2. 执行 SQL
-    try:
-        results = await repo.execute_sql(sql)
-    except Exception as e:
-        return f"❌ SQL 执行失败：{str(e)}"
+    # 从 session_factory 获取 session
+    async with mysql_client_manager_dw.session_factory() as session:
+        repo = DwMySQLRepository(session)
+        
+        # 1. 先校验 SQL
+        try:
+            await repo.validate_sql(sql)
+        except Exception as e:
+            return f"❌ SQL 校验失败，未执行：{str(e)}"
+        
+        # 2. 执行 SQL
+        try:
+            results = await repo.execute_sql(sql)
+        except Exception as e:
+            return f"❌ SQL 执行失败：{str(e)}"
     
     # 3. 格式化结果
     if not results:

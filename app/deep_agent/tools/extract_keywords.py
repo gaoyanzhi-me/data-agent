@@ -13,7 +13,6 @@ from __future__ import annotations
 from langchain_core.tools import tool
 
 from app.clients.ai_clients import AIClients
-from app.conf.app_config import app_config
 
 # ============================================================
 # 关键词提取提示词（内联，不依赖 app.prompt）
@@ -70,7 +69,6 @@ async def extract_keywords_tool(query: str) -> str:
     输入：用户的原始自然语言问题。
     输出：JSON 格式的 keyword 列表，例如 {"keywords": ["上月", "GMV", "地区"]}
     """
-    llm_config = app_config.llm
 
     # 构建消息（JSONL 微调格式：role: system / role: user）
     messages = [

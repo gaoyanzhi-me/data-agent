@@ -1,0 +1,222 @@
+# NL2SQL 检索与生成技能
+
+当用户提出数据查询问题时，此技能指导 Agent 完成从意图理解、检索策略选择、字段/指标过滤到 SQL 生成的全流程。Agent 应在每次接收用户请求后按顺序参考以下章节。
+
+---
+
+## 1. 检索引擎选择 —— Qdrant vs Elasticsearch 决策树
+
+Agent 在发起检索前 MUST 根据用户问题的内容特征选择正确的检索引擎：
+
+```
+用户问题分析
+    │
+    ├── 问题包含具体实体名称？
+    │   ├── 地名（华东/北京/浦东）→ search_values(ES) 全文匹配
+    │   ├── 产品名/品牌名          → search_values(ES) 全文匹配
+    │   ├── 客户名/公司名          → search_values(ES) 全文匹配
+    │   └── 状态/类型枚举值        → search_values(ES) 全文匹配
+    │
+    ├── 问题包含业务指标概念？
+    │   ├── GMV/订单量/转化率       → search_metrics(Qdrant) 语义检索
+    │   ├── 客单价/复购率/留存率    → search_metrics(Qdrant) 语义检索
+    │   └── 自定义度量（"效果"、"增长"）→ search_metrics(Qdrant) 语义检索
+    │
+    └── 问题描述模糊/泛化？
+        ├── "哪些数据跟销售有关"     → search_columns(Qdrant) 语义检索
+        ├── "订单相关的所有信息"      → search_columns(Qdrant) 语义检索
+        └── 不确定 → 先 search_columns，再按需补充 search_values
+
+⚠️ 规则：ES 用于精确文本匹配，Qdrant 用于语义相似度匹配。
+```
+
+### 1.1 检索优先级矩阵
+
+| 问题特征 | 首选引擎 | 次选引擎 | 触发条件 |
+|----------|----------|----------|----------|
+| "华东地区" + "GMV" | ES → 取值 | Qdrant → 指标 | 实体 + 指标都出现 |
+| "订单量最高的产品" | Qdrant → 字段 | Qdrant → 指标 | 无具体实体名 |
+| "上月转化率多少" | Qdrant → 指标 | Qdrant → 字段 | 指标为主 |
+| "北京客户的订单" | ES → 取值 | Qdrant → 字段 | 实体名为主 |
+| "帮我看看数据" | Qdrant → 字段 | Qdrant → 指标 | 完全模糊 |
+
+### 1.2 检索轮数控制
+
+| 问题复杂度 | 字段检索轮数 | 指标检索轮数 | 取值检索轮数 |
+|------------|:----------:|:----------:|:----------:|
+| 简单（单实体/单指标） | 1-2 | 1-2 | 1 |
+| 中等（多实体/多指标） | 2-3 | 2-3 | 2-3 |
+| 复杂（多表JOIN/时间段） | 3-4 | 3-4 | 3-4 |
+
+每轮检索使用不同的查询措辞：直译 → 实体抽取 → 同义扩展 → 缩写/别名。
+
+---
+
+## 2. 字段过滤原则
+
+检索完成后，Agent MUST 执行字段过滤以裁剪出最小可用字段集。
+
+### 2.1 过滤决策流程
+
+```
+全部召回字段
+    │
+    ├── 步骤 1：去重
+    │   同一字段名多次出现 → 保留最高分的记录
+    │
+    ├── 步骤 2：按表分组
+    │   将字段按所属表归类，标记每个表的角色（事实表/维度表）
+    │
+    ├── 步骤 3：表级裁剪
+    │   对每个表问："回答用户问题需要这个表吗？"
+    │   ├── 不需要 → 丢弃该表所有字段
+    │   └── 需要 → 进入步骤 4
+    │
+    ├── 步骤 4：字段级裁剪
+    │   对保留表中的每个字段问：
+    │   ├── SELECT 子句需要它吗？（聚合/展示）
+    │   ├── WHERE 子句需要它吗？（过滤）
+    │   ├── GROUP BY 需要它吗？（分组）
+    │   ├── JOIN 条件需要它吗？（关联）
+    │   └── 都不需要 → 丢弃
+    │
+    └── 步骤 5：输出最小字段集
+       仅保留必需字段，最多 12 个
+```
+
+### 2.2 表裁剪判定标准
+
+| 表类型 | 保留条件 | 丢弃条件 |
+|--------|----------|----------|
+| 事实表 | 查询涉及任何度量值 | 纯维度查询（"有哪些地区？"） |
+| 维度表（地区） | WHERE/GROUP BY 中包含地区 | 查询只关心时间维度 |
+| 维度表（产品） | 查询涉及产品分类/排名 | 查询不区分产品维度 |
+| 维度表（客户） | 查询涉及客户属性 | 查询不区分客户维度 |
+| 维度表（日期） | 查询涉及时间过滤 | 查询不限定时间范围 |
+
+### 2.3 当前表关系（硬编码，Agent 必须知晓）
+
+事实表 `fact_order` 通过外键关联以下维度表：
+
+| 外键（fact_order） | 目标表 | 目标主键 |
+|---------------------|--------|----------|
+| `region_id` | `dim_region` | `id` |
+| `customer_id` | `dim_customer` | `id` |
+| `product_id` | `dim_product` | `id` |
+| `date_id` | `dim_date` | `id` |
+
+---
+
+## 3. 指标选择规则
+
+### 3.1 指标匹配优先级
+
+当用户问题中提到度量概念时，Agent 按以下优先级匹配指标：
+
+| 优先级 | 匹配方式 | 示例 |
+|:------:|----------|------|
+| 1 | **精确匹配**：用户用了指标的标准名称 | "GMV" → `GMV` 指标 |
+| 2 | **别名匹配**：用户用了指标的别名 | "成交总额" → `GMV` 指标 |
+| 3 | **语义匹配**：用户用了近义描述 | "销售额" → `GMV` 指标 |
+| 4 | **计算推导**：用户问了需要组合指标的概念 | "客单价" → `GMV/订单量` → 两个指标 |
+
+### 3.2 当前已知指标（从 meta_config.yaml 提取）
+
+| 指标名 | 别名 | 关联字段 | 计算方式 |
+|--------|------|----------|----------|
+| GMV | 成交总额、总销售额、GMV | fact_order.order_amount | SUM(order_amount) |
+| AOV | 客单价、平均订单金额 | fact_order.order_amount, fact_order.order_quantity | SUM(order_amount)/COUNT(DISTINCT order_id) |
+
+### 3.3 指标冲突处理
+
+当两个指标可能冲突时（用户问题模糊），Agent 应：
+1. 选择更具体的指标（而非更泛化的）
+2. 如果无法确定 → 在 SQL 生成后向用户说明假设的指标，请求确认
+
+---
+
+## 4. SQL 生成规范
+
+### 4.1 关键字与字符安全
+
+- MySQL 保留字作为字段名 → 反引号包裹（`order`、`group`、`key`、`status`、`rank`）
+- **零宽字符绝对禁止**：零宽空格（U+200B）、零宽连接符（U+200C）、零宽非连接符（U+200D）等不可见 Unicode 字符不得出现在 SQL 中
+- 字符串值使用单引号 `'`，不使用双引号 `"`
+- 所有 SQL 关键字使用大写（SELECT、FROM、WHERE、JOIN、GROUP BY、ORDER BY、LIMIT）
+
+### 4.2 JOIN 风格
+
+- ✅ 始终使用显式 `INNER JOIN ... ON ...` 语法
+- ❌ 禁止隐式逗号连接：`FROM a, b WHERE a.id = b.id`
+- ❌ 禁止 NATURAL JOIN 和 USING 语法
+
+### 4.3 聚合与排序
+
+- 聚合函数：`SUM`、`COUNT`、`AVG`、`MAX`、`MIN`
+- 去重计数：`COUNT(DISTINCT column)`
+- 排序：`ORDER BY column [ASC|DESC]`
+- 限制行数：`LIMIT n`
+
+### 4.4 时间过滤
+
+当前日期由 System Prompt 注入（`{current_date}` 占位符）。
+
+```sql
+-- 标准写法
+WHERE order_date BETWEEN '2026-05-01' AND '2026-05-31'
+WHERE order_date >= '2026-06-01'
+WHERE YEAR(order_date) = 2026 AND MONTH(order_date) = 6
+```
+
+### 4.5 别名规范
+
+- 聚合字段：`AS '中文别名'`（如 `SUM(amount) AS '总GMV'`）
+- 表名：简短别名（`fact_order AS f`、`dim_region AS r`）
+- 字段别名不可与表名冲突
+
+### 4.6 窗口函数
+
+```sql
+-- 排名
+RANK() OVER (ORDER BY SUM(amount) DESC) AS ranking
+ROW_NUMBER() OVER (PARTITION BY region_id ORDER BY amount DESC)
+
+-- 趋势
+LAG(amount, 1) OVER (ORDER BY order_date) AS prev_amount
+```
+
+### 4.7 附属脚本规则
+
+SQL 生成的硬性程序化规则定义在 `scripts/sql_rules.py` 中。Agent 的 `validate_sql` 工具内部会调用这些规则做前置检测。
+
+---
+
+## 5. 检索结果存储约定
+
+Agent 应将中间结果写入虚拟文件系统，供后续步骤引用：
+
+| 文件路径 | 内容 | 写入者 | 格式 |
+|----------|------|--------|------|
+| `/retrieved_columns.md` | 字段召回精炼摘要 | column-recaller Sub-Agent | Markdown 表格 |
+| `/retrieved_metrics.md` | 指标召回精炼摘要 | metric-recaller Sub-Agent | Markdown 表格 |
+| `/retrieved_values.md` | 取值召回精炼摘要 | value-recaller Sub-Agent | Markdown 表格 |
+| `/retrieved_info.md` | 三路合并 + 过滤结果 | 主 Agent | Markdown 文档 |
+| `/generated_sql.sql` | 最终生成的 SQL | 主 Agent | 纯 SQL 文本 |
+
+---
+
+## 6. 完整工作流检查清单
+
+Agent 在响应每次查询时，内部应确保以下步骤完成：
+
+- [ ] 用户意图分析：提取实体、度量、维度、时间范围
+- [ ] 关键词提取：调用 `extract_keywords`（Tool）
+- [ ] 三路并行检索：调用 `recall_column` + `recall_metric` + `recall_value`（Sub-Agent）
+- [ ] 字段过滤：裁剪最小表集和最小字段集
+- [ ] 指标确认：匹配或推导业务指标
+- [ ] 表结构获取：调用 `get_table_schema`（如需要）
+- [ ] 环境信息获取：调用 `get_db_context`（注入日期等）
+- [ ] SQL 生成：遵循 §4 所有规则
+- [ ] SQL 校验：调用 `validate_sql`（Tool）
+- [ ] SQL 执行：调用 `execute_sql`（需用户审批）
+- [ ] 结果呈现：格式化返回给用户
