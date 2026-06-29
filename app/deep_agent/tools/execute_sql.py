@@ -14,6 +14,7 @@ from __future__ import annotations
 from langchain_core.tools import tool
 
 from app.clients.mysql_client_manager import mysql_client_manager_dw
+from app.conf.meta_config import get_column_cn_name_map
 from app.repositories.mysql.dw_mysql_repository import DwMySQLRepository
 
 
@@ -68,14 +69,16 @@ async def execute_sql_tool(sql: str) -> str:
     else:
         truncated = False
     
-    # 格式化为 Markdown 表格
+    # 格式化为 Markdown 表格（列头使用中文显示名）
     columns = list(results[0].keys())
+    cn_map = get_column_cn_name_map()
+    cn_columns = [cn_map.get(c, c) for c in columns]
     
     lines = [
         f"✅ 查询成功，返回 {len(results)} 行",
         "",
-        "| " + " | ".join(columns) + " |",
-        "|" + "|".join(["---"] * len(columns)) + "|",
+        "| " + " | ".join(cn_columns) + " |",
+        "|" + "|".join(["---"] * len(cn_columns)) + "|",
     ]
     
     for row in results:
