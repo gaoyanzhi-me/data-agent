@@ -148,7 +148,7 @@ class QueryService:
         try:
             async for event in agent.astream_events(
                 input={"messages": [{"role": "user", "content": user_query}]},
-                config={},  # 不覆盖 recursion_limit，使用 deepagents 内置默认值（1000）
+                config={"recursion_limit": self._config.recursion_limit},
                 version="v2",
             ):
                 sse_line = self._map_event(event)

@@ -14,6 +14,7 @@ from langchain_core.tools import tool
 
 from app.clients.mysql_client_manager import mysql_client_manager_dw
 from app.repositories.mysql.dw_mysql_repository import DwMySQLRepository
+from skills.nl2sql.scripts.sql_rules import check_non_select_statement
 
 
 def _extract_sql(text: str) -> str:
@@ -44,9 +45,10 @@ async def validate_sql_tool(sql: str) -> str:
     # 清理尾部多余字符
     sql = sql.strip().rstrip(";")
     
-    # 安全检查：只允许 SELECT
-    if not sql.upper().startswith("SELECT"):
-        return "❌ SQL 校验失败：仅允许 SELECT 查询"
+    # 安全检查：只允许只读查询（SELECT/WITH/EXPLAIN/SHOW/DESCRIBE）
+    violation = check_non_select_statement(sql)
+    if violation:
+        return f"❌ SQL 校验失败：{violation.message}"
     
     # 确保 MySQL 连接已初始化
     if mysql_client_manager_dw.session_factory is None:

@@ -164,13 +164,33 @@ Agent 在发起检索前 MUST 根据用户问题的内容特征选择正确的�
 
 ### 4.4 时间过滤
 
-当前日期由 System Prompt 注入（`{current_date}` 占位符）。
+`fact_order.date_id` 是 `yyyyMMdd` 格式的整数（如 `20250101`），同时是关联 `dim_date` 的外键。
+
+**核心原则：能用 `date_id` 直查就不 JOIN `dim_date`，减少不必要的 JOIN 开销。**
 
 ```sql
--- 标准写法
-WHERE order_date BETWEEN '2026-05-01' AND '2026-05-31'
-WHERE order_date >= '2026-06-01'
-WHERE YEAR(order_date) = 2026 AND MONTH(order_date) = 6
+-- ✅ 日期范围过滤：直接用 date_id（无需 JOIN dim_date）
+WHERE fo.date_id BETWEEN 20250101 AND 20250331        -- 1月到3月
+WHERE fo.date_id BETWEEN 20250101 AND 20250131        -- 仅1月
+WHERE fo.date_id BETWEEN 20250101 AND 20251231        -- 全年
+WHERE fo.date_id >= 20250601                          -- 6月1日起
+
+-- ✅ 年月维度展示/分组：用整数算术提取（无需 JOIN dim_date）
+FLOOR(fo.date_id / 10000)        AS 年份     -- → 2025
+FLOOR(fo.date_id / 100) % 100    AS 月份     -- → 1 ~ 12
+FLOOR(fo.date_id / 100)          AS 年月     -- → 202501
+
+-- ⚠️ 只在需要季度/星期等衍生维度时，才 JOIN dim_date
+JOIN dim_date dd ON fo.date_id = dd.date_id   -- 获取 dd.quarter（"Q1"/"Q2"/"Q3"/"Q4"）、dd.day_of_week 等
+
+-- 特别说明：quarter 是字符串类型，无法用整数算术从 date_id 提取，必须 JOIN dim_date
+```
+
+**禁止写法**（浪费 JOIN）：
+```sql
+-- ❌ 仅为日期过滤就 JOIN dim_date
+JOIN dim_date dd ON fo.date_id = dd.date_id
+WHERE dd.year = 2025 AND dd.month BETWEEN 1 AND 3
 ```
 
 ### 4.5 别名规范
@@ -181,6 +201,8 @@ WHERE YEAR(order_date) = 2026 AND MONTH(order_date) = 6
 
 ### 4.6 窗口函数
 
+#### 基础语法
+
 ```sql
 -- 排名
 RANK() OVER (ORDER BY SUM(amount) DESC) AS ranking
@@ -188,6 +210,75 @@ ROW_NUMBER() OVER (PARTITION BY region_id ORDER BY amount DESC)
 
 -- 趋势
 LAG(amount, 1) OVER (ORDER BY order_date) AS prev_amount
+```
+
+#### 分组 Top N 查询 —— 粒度决策树
+
+当用户要求"各 X 的 Top N"且同时要求展示时间维度时，**PARTITION BY 的粒度决定了结果的语义**：
+
+```
+「各地区销量前三的商品，要地区、时间、商品名、销量和总金额」
+                                    │
+                    ┌───────────────┴───────────────┐
+                    │                               │
+         "各"修饰的是"地区"                 时间是展示字段，不是分组条件
+                    │                               │
+        PARTITION BY 只应包含地区          禁止把时间加入 PARTITION BY
+                    │                               │
+                    └───────────────┬───────────────┘
+                                    │
+                    正确：先按地区聚合全时段排名 → JOIN 时间明细
+                    错误：PARTITION BY (地区, 时间) → 每月独立排名
+```
+
+**两条核心规则**：
+
+| 规则 | 说明 |
+|------|------|
+| **"各"修饰谁，就只按谁分区** | "各地区"→ PARTITION BY region；"各地区各月"→ PARTITION BY (region, month) |
+| **时间仅作展示时不入分区** | 用户要"时间"字段但没说"每月前N"，时间就只放在 SELECT/GROUP BY，不进 PARTITION BY |
+
+**模式 A：逐时段分组（PARTITION BY 含时间）**
+
+```sql
+-- "各地区每月的销量前 3" → PARTITION BY (地区, 月份)
+ROW_NUMBER() OVER (
+    PARTITION BY dr.region_name, dd.month
+    ORDER BY SUM(fo.order_quantity) DESC
+) AS rn
+```
+
+**模式 B：全时段分组 + 时间下钻（PARTITION BY 不含时间）**
+
+```sql
+-- "各地区销量前三，含月度明细" → 两步走
+-- 步骤 1：CTE 按地区聚合全时段排名
+WITH top_n AS (
+    SELECT dr.region_name, dp.product_name,
+           SUM(fo.order_quantity) AS total_qty,
+           ROW_NUMBER() OVER (
+               PARTITION BY dr.region_name
+               ORDER BY SUM(fo.order_quantity) DESC
+           ) AS rn
+    FROM fact_order fo
+    JOIN dim_region dr ON fo.region_id = dr.region_id
+    JOIN dim_product dp ON fo.product_id = dp.product_id
+    JOIN dim_date dd ON fo.date_id = dd.date_id
+    WHERE dd.year = 2025 AND dd.month BETWEEN 1 AND 3
+    GROUP BY dr.region_name, dp.product_name
+)
+-- 步骤 2：JOIN 回月度明细
+SELECT dr.region_name, dd.month, dp.product_name,
+       SUM(fo.order_quantity) AS 销量,
+       SUM(fo.order_amount) AS 总金额
+FROM fact_order fo
+JOIN dim_region dr ON fo.region_id = dr.region_id
+JOIN dim_product dp ON fo.product_id = dp.product_id
+JOIN dim_date dd ON fo.date_id = dd.date_id
+JOIN top_n tn ON dr.region_name = tn.region_name AND dp.product_name = tn.product_name
+WHERE dd.year = 2025 AND dd.month BETWEEN 1 AND 3 AND tn.rn <= 3
+GROUP BY dr.region_name, dd.month, dp.product_name, tn.rn
+ORDER BY dr.region_name, dd.month, tn.rn
 ```
 
 ### 4.7 附属脚本规则

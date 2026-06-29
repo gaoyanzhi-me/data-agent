@@ -111,6 +111,16 @@ async def get_table_schema_tool(table_names: list[str] = None) -> str:
                 f"| {c.name} | {c.type} | {c.role}{role_tag} | {c.description} |"
             )
 
+        # dim_region 表追加粒度使用说明
+        if t.name == "dim_region":
+            lines.append("")
+            lines.append(
+                '> ⚠️ **dim_region 粒度说明**：region_name（大区级，取值如华东/华南/华北/华中/西南）'
+                '= 用户说「地区/区域/大区」时使用；province（省级，取值如广东省/浙江省/北京市/上海市/湖北省/四川省）'
+                '= 用户说「省份/省」时使用。两者为上下级关系，禁止混用。'
+            )
+            lines.append("")
+
         lines.append("")  # 表之间空一行
 
     result = "\n".join(lines)

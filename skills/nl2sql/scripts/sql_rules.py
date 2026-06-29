@@ -335,8 +335,9 @@ def validate_sql_rules(sql: str, *, sanitize: bool = True) -> SQLValidationResul
 # =============================================================================
 
 def is_select_only(sql: str) -> bool:
-    """快速判断 SQL 是否为 SELECT 只读查询。"""
-    return sql.strip().upper().startswith("SELECT")
+    """快速判断 SQL 是否为只读查询（SELECT/WITH/EXPLAIN/SHOW/DESCRIBE）。"""
+    stripped = sql.strip().upper()
+    return any(stripped.startswith(kw) for kw in ("SELECT", "WITH", "EXPLAIN", "SHOW", "DESCRIBE", "DESC"))
 
 
 def sanitize_sql(sql: str) -> str:

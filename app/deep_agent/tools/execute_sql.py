@@ -17,7 +17,9 @@ from langchain_core.tools import tool
 
 from app.clients.mysql_client_manager import mysql_client_manager_dw
 from app.conf.meta_config import get_column_cn_name_map
+from app.core.log import logger
 from app.repositories.mysql.dw_mysql_repository import DwMySQLRepository
+from skills.nl2sql.scripts.sql_rules import check_non_select_statement
 
 
 def _extract_sql(text: str) -> str:
@@ -28,6 +30,8 @@ def _extract_sql(text: str) -> str:
     - ``` ... ```  markdown 代码块（无语言标注）
     - 裸 SQL 语句
     """
+    # 打印传入的sql语句信息
+    logger.info(f"传入的sql语句信息: {text}")
     text = text.strip()
     # 尝试匹配 ```sql ... ``` 代码块
     m = re.search(r'```sql\s*\n?(.*?)\n?\s*```', text, re.DOTALL | re.IGNORECASE)
@@ -57,9 +61,10 @@ async def execute_sql_tool(sql: str) -> str:
     # 清理尾部多余字符
     sql = sql.strip().rstrip(";")
     
-    # 安全检查：只允许 SELECT
-    if not sql.upper().startswith("SELECT"):
-        return "❌ 错误：仅允许 SELECT 查询。不支持 INSERT/UPDATE/DELETE/ALTER。"
+    # 安全检查：只允许只读查询（SELECT/WITH/EXPLAIN/SHOW/DESCRIBE）
+    violation = check_non_select_statement(sql)
+    if violation:
+        return f"❌ 错误：{violation.message}。{violation.suggestion or ''}"
     
     # 确保 MySQL 连接已初始化
     if mysql_client_manager_dw.session_factory is None:
