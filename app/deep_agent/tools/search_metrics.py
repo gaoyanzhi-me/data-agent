@@ -14,7 +14,7 @@ from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantReposit
 
 
 @tool
-async def search_metrics_tool(queries: list[str], limit: int = 10) -> str:
+async def search_metrics_tool(queries: list[str], limit: int = 5) -> str:
     """在 Qdrant 向量数据库中批量语义搜索业务指标。
 
     接受多个查询文本（如 ["成交额", "转化率", "客单价"]），
@@ -23,7 +23,7 @@ async def search_metrics_tool(queries: list[str], limit: int = 10) -> str:
 
     参数：
         queries: 指标描述或关键词列表，必须把所有相关概念一次性传入
-        limit: 每个查询返回结果数量上限（默认 10）
+        limit: 每个查询返回结果数量上限（默认 5）
     """
     if not queries:
         return "未提供查询文本"

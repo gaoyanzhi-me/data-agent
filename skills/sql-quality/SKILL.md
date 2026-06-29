@@ -1,6 +1,6 @@
 # SQL 质量保障技能
 
-当 SQL 校验失败或执行出错时，指导 Agent 进行诊断、修复和用户沟通。此技能应在每次 SQL 生成后、执行前被激活，并在执行失败时驱动修复循环。
+当 SQL 执行出错时，指导 Agent 进行诊断、修复和用户沟通。`execute_sql` 工具内部会先执行 EXPLAIN 校验，此技能在 `execute_sql` 返回错误时被激活，驱动修复循环。
 
 ---
 
@@ -9,9 +9,9 @@
 ### 1.1 完整诊断三步法
 
 ```
-validate_sql(sql)
+execute_sql(sql) 内部 EXPLAIN 校验
     │
-    ├── 通过 → 进入 §4 安全检查 → execute_sql
+    ├── 通过 → 执行 SQL 并返回结果
     │
     └── 失败 → 步骤 1: 错误分类
                 │
@@ -19,9 +19,9 @@ validate_sql(sql)
               步骤 2: 根因定位 + 修复
                 │
                 ▼
-              步骤 3: 重新校验（最多 3 次）
+              步骤 3: 重新执行（最多 3 次）
                 │
-                ├── 通过 → execute_sql
+                ├── 通过 → 返回结果
                 └── 3 次均失败 → §3 人工介入
 ```
 
@@ -151,7 +151,7 @@ GROUP BY region_id, product_id
 
 ### 3.2 重试失败后的人机协作
 
-如果 3 次重试后 `validate_sql` 仍失败：
+如果 3 次重试后 `execute_sql` 仍失败（含内部 EXPLAIN 校验失败）：
 
 ```
 Agent 必须执行以下动作：
@@ -199,13 +199,13 @@ Agent 必须执行以下动作：
 
 ### 4.3 执行安全
 
-- [ ] 已通过 `validate_sql` 校验（或确认无 EXPLAIN 权限）
+- [ ] 已通过 `execute_sql` 内部 EXPLAIN 校验（或确认无 EXPLAIN 权限）
 - [ ] LIMIT 值合理（无 `LIMIT 999999999` 式的大量提取）
 - [ ] 不包含 `BENCHMARK()` / `SLEEP()` 等执行时间控制函数
 
 ### 4.4 程序化校验
 
-安全检查的后端实现在 `skills/nl2sql/scripts/sql_rules.py` 中。Agent 的 `validate_sql` 和 `execute_sql` 工具会在内部调用 `validate_sql_rules()` 做前置检测。
+安全检查的后端实现在 `skills/nl2sql/scripts/sql_rules.py` 中。Agent 的 `execute_sql` 工具会在执行前内部调用 `validate_sql_rules()` 做前置检测。
 
 ---
 

@@ -15,6 +15,15 @@ from app.clients.mysql_client_manager import mysql_client_manager_meta
 from app.repositories.mysql.meta_mysql_repository import MetaMysqlRepository
 
 
+# 单次查询内的表结构缓存：key 为排序后的表名元组，value 为格式化后的 Markdown 结果
+_table_schema_cache: dict[tuple[str, ...], str] = {}
+
+
+def clear_table_schema_cache() -> None:
+    """清空表结构缓存。应在每次新查询开始时调用。"""
+    _table_schema_cache.clear()
+
+
 @tool
 async def get_table_schema_tool(table_names: list[str] = None) -> str:
     """批量获取数据表结构信息。
@@ -30,6 +39,11 @@ async def get_table_schema_tool(table_names: list[str] = None) -> str:
     """
     if table_names is None:
         table_names = []
+
+    # 构造缓存 key：空列表表示"全部表"，用特殊标记；非空时用排序后的表名元组
+    cache_key: tuple[str, ...] = ("__all__",) if not table_names else tuple(sorted(table_names))
+    if cache_key in _table_schema_cache:
+        return _table_schema_cache[cache_key]
 
     # 确保 MySQL 连接已初始化
     if mysql_client_manager_meta.session_factory is None:
@@ -50,7 +64,9 @@ async def get_table_schema_tool(table_names: list[str] = None) -> str:
         lines = ["## 可用数据表\n"]
         for t in tables:
             lines.append(f"### {t.name} ({t.role})\n{t.description}\n")
-        return "\n".join(lines)
+        result = "\n".join(lines)
+        _table_schema_cache[cache_key] = result
+        return result
 
     # 查找指定的表
     table_map: dict[str, object] = {}  # table_name -> TableInfoMySQL
@@ -97,7 +113,9 @@ async def get_table_schema_tool(table_names: list[str] = None) -> str:
 
         lines.append("")  # 表之间空一行
 
-    return "\n".join(lines)
+    result = "\n".join(lines)
+    _table_schema_cache[cache_key] = result
+    return result
 
 
-__all__ = ["get_table_schema_tool"]
+__all__ = ["get_table_schema_tool", "clear_table_schema_cache"]

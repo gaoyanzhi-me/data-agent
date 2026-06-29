@@ -39,10 +39,10 @@ class DeepAgentConfig:
 
     # 子智能体配置
     enable_sub_agents: bool = True  # 是否启用 Sub-Agent
-    sub_agent_max_turns: int = 2  # 每个 Sub-Agent 的最大轮数（2 = 最多重试 1 次）
+    sub_agent_max_turns: int = 1  # 每个 Sub-Agent 的最大轮数（1 = 单次调用工具后直接返回，禁止重试）
     
     # 检索配置
-    recall_top_k: int = 10  # 召回结果数量上限
+    recall_top_k: int = 5  # 召回结果数量上限
     score_threshold: float = 0.5  # 相似度阈值
     
     @classmethod

@@ -11,7 +11,7 @@ from app.repositories.es.value_es_repository import ValueESRepository
 
 
 @tool
-async def search_values_tool(keywords: list[str], limit: int = 10) -> str:
+async def search_values_tool(keywords: list[str], limit: int = 5) -> str:
     """在 Elasticsearch 中批量全文搜索字段取值。
 
     接受一个关键词列表（如 ["华东", "手机", "2024年"]），
@@ -21,7 +21,7 @@ async def search_values_tool(keywords: list[str], limit: int = 10) -> str:
     参数：
         keywords: 字段取值关键词列表（如地名、产品名、客户名），
                   必须把用户问题中所有实体一次性传入
-        limit: 每个关键词返回结果数量上限（默认 10）
+        limit: 每个关键词返回结果数量上限（默认 5）
     """
     try:
         if es_client_manager.client is None:

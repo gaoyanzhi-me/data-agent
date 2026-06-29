@@ -187,7 +187,7 @@ LAG(amount, 1) OVER (ORDER BY order_date) AS prev_amount
 
 ### 4.7 附属脚本规则
 
-SQL 生成的硬性程序化规则定义在 `scripts/sql_rules.py` 中。Agent 的 `validate_sql` 工具内部会调用这些规则做前置检测。
+SQL 生成的硬性程序化规则定义在 `scripts/sql_rules.py` 中，可作为生成 SQL 时的自检参考。`execute_sql` 执行前会在内部做 EXPLAIN 校验。
 
 ---
 
@@ -214,9 +214,8 @@ Agent 在响应每次查询时，内部应确保以下步骤完成：
 - [ ] 三路并行检索：调用 `recall_column` + `recall_metric` + `recall_value`（Sub-Agent）
 - [ ] 字段过滤：裁剪最小表集和最小字段集
 - [ ] 指标确认：匹配或推导业务指标
-- [ ] 表结构获取：调用 `get_table_schema`（如需要）
+- [ ] 表结构获取：调用 `get_table_schema` 一次，并把结果传给 `sql-generator`
 - [ ] 环境信息获取：调用 `get_db_context`（注入日期等）
-- [ ] SQL 生成：遵循 §4 所有规则
-- [ ] SQL 校验：调用 `validate_sql`（Tool）
-- [ ] SQL 执行：调用 `execute_sql`（需用户审批）
+- [ ] SQL 生成：调用 `sql-generator` Sub-Agent（直接生成 SQL，不调用任何工具）
+- [ ] SQL 执行：调用 `execute_sql`（内部先做 EXPLAIN 校验，再执行，需用户审批）
 - [ ] 结果呈现：格式化返回给用户

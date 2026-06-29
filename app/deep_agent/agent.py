@@ -4,7 +4,7 @@
 组装所有 Tool 和 Sub-Agent，配置 System Prompt 和中断策略。
 
 核心架构：
-- 主 Agent：DeepSeek-V4-Pro LLM + 6 个 Tool + 3 个 Sub-Agent
+- 主 Agent：DeepSeek-V4-Pro LLM + 5 个 Tool + 3 个 Sub-Agent
 - 三路 LLM（extract_keywords + 2 个召回 Sub-Agent）全并行执行 + 1 路 SQL 生成 Sub-Agent
 - search_values 作为主 Agent 直接工具（不通过 Sub-Agent），一次查询一次 ES 请求
 - 长期记忆保留但不启用（memory=None），每次 invoke() 创建全新上下文
@@ -30,7 +30,6 @@ from app.deep_agent.tools import (
     search_values_tool,
     get_table_schema_tool,
     get_db_context_tool,
-    validate_sql_tool,
     execute_sql_tool,
 )
 
@@ -66,8 +65,7 @@ def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None, interrupt_on: 
         search_values_tool,         # ES 全文检索字段取值（主 Agent 直接调用，一次查询一次 ES 请求）
         get_table_schema_tool,      # 表结构查询 Tool
         get_db_context_tool,        # 数据库环境 Tool
-        validate_sql_tool,          # SQL 校验 Tool（EXPLAIN）
-        execute_sql_tool,           # SQL 执行 Tool（SELECT-only + 人工审批）
+        execute_sql_tool,           # SQL 执行 Tool（内部含 EXPLAIN 校验 + SELECT-only + 人工审批）
     ]
 
     # 3. 组装 Sub-Agent 定义
@@ -78,7 +76,7 @@ def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None, interrupt_on: 
     subagents = [
         column_recaller_def,       # 字段召回 Sub-Agent（独立 LLM + Qdrant）
         metric_recaller_def,       # 指标召回 Sub-Agent（独立 LLM + Qdrant）
-        sql_generator_def,         # SQL 生成 Sub-Agent（独立 LLM + 表结构/校验）
+        sql_generator_def,         # SQL 生成 Sub-Agent（独立 LLM，无工具，直接生成 SQL）
     ]
 
     # 4. 获取 System Prompt

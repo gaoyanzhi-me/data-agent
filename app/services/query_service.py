@@ -20,6 +20,7 @@ from typing import AsyncGenerator, Dict, Optional
 from app.core.log import logger  # 使用已配置 patch + handler 的 logger，而非裸 loguru
 from app.deep_agent.agent import create_nl2sql_agent
 from app.deep_agent.config import DeepAgentConfig
+from app.deep_agent.tools.get_table_schema import clear_table_schema_cache
 
 # ============================================================
 # Tool 名称 → 中文 stage 描述 映射表
@@ -30,7 +31,6 @@ STAGE_MAP: dict[str, str] = {
     "extract_keywords_tool": "提取业务关键词",
     "get_table_schema_tool": "获取数据库表结构",
     "get_db_context_tool": "获取数据库环境信息",
-    "validate_sql_tool": "校验 SQL 语法",
     "execute_sql_tool": "执行 SQL 查询",
     # Sub-Agent 名称
     "column-recaller": "检索相关字段",
@@ -60,6 +60,12 @@ _INTERNAL_CHAIN_NAMES = frozenset({
     "SkillsMiddleware.after_model",
     "MemoryMiddleware.before_agent",
     "MemoryMiddleware.after_agent",
+    "PatchToolCallsMiddleware.before_agent",
+    "PatchToolCallsMiddleware.after_agent",
+    "HumanInTheLoopMiddleware.before_agent",
+    "HumanInTheLoopMiddleware.after_agent",
+    "HumanInTheLoopMiddleware.before_model",
+    "HumanInTheLoopMiddleware.after_model",
 })
 
 
@@ -110,6 +116,8 @@ class QueryService:
         self._tool_start_times.clear()
         self._logged_tool_starts.clear()
         self._task_subagent_types.clear()
+        # 清空表结构缓存，保证每次查询都会重新拉取一次，本次查询内重复调用则命中缓存
+        clear_table_schema_cache()
 
         try:
             agent = create_nl2sql_agent(

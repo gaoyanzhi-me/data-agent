@@ -14,7 +14,7 @@ from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantReposit
 
 
 @tool
-async def search_columns_tool(queries: list[str], limit: int = 10) -> str:
+async def search_columns_tool(queries: list[str], limit: int = 5) -> str:
     """在 Qdrant 向量数据库中批量语义搜索数据库字段。
 
     接受多个查询文本（如 ["客户名称", "订单金额", "地区"]），
@@ -23,7 +23,7 @@ async def search_columns_tool(queries: list[str], limit: int = 10) -> str:
 
     参数：
         queries: 字段描述或关键词列表，必须把所有相关概念一次性传入
-        limit: 每个查询返回结果数量上限（默认 10）
+        limit: 每个查询返回结果数量上限（默认 5）
     """
     if not queries:
         return "未提供查询文本"
