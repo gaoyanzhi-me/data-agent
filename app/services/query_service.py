@@ -4,10 +4,11 @@
 与 API 路由解耦。遵循设计文档 `deepagents_transformation.md` §8.5 的格式约定。
 
 SSE 输出格式（data-only，通过 JSON key 区分事件类型）：
-- data: {"stage": "检索字段信息"}         — 进度阶段
-- data: {"message": "token内容"}          — LLM token 流
-- data: {"result": "查询结果"}            — 最终结果
+- data: {"stage": "检索字段信息"}         — 工具开始执行
+- data: {"stage": "检索字段信息 ✓", "summary": "摘要", "done": true}  — 工具完成
+- data: {"result": "查询结果"}            — SQL 执行最终结果
 - data: {"error": "错误信息"}             — 异常
+- data: {"message": "token内容"}          — LLM token 流（可选，默认关闭）
 """
 
 from __future__ import annotations
@@ -50,13 +51,16 @@ class QueryService:
     遵循设计文档 §8.5 的 `{stage, result, error}` 格式。
     """
 
-    def __init__(self, config: Optional[DeepAgentConfig] = None):
+    def __init__(self, config: Optional[DeepAgentConfig] = None, verbose: bool = False):
         """初始化查询服务。
 
         参数：
             config: DeepAgentConfig。为 None 时从 app_config 加载默认配置。
+            verbose: 是否输出 LLM token 流（默认关闭以减少噪声）
         """
         self._config = config or DeepAgentConfig.from_app_config()
+        self._verbose = verbose
+        self._message_count = 0  # token 流计数（节流用）
 
     async def query(
         self,
@@ -117,6 +121,12 @@ class QueryService:
 
         返回：
             SSE 行字符串，或 None（过滤掉不感兴趣的事件）
+
+        事件映射策略：
+        - on_tool_start    → {"stage": "提取业务关键词"}           显示工具开始
+        - on_tool_end      → {"stage": "提取业务关键词 ✓", done:true, summary:"..."} 显示工具完成
+        - on_tool_end (execute_sql) → {"result": "..."}             最终查询结果
+        - on_chat_model_stream → 仅 verbose 模式输出（默认关闭）
         """
         event_type = event.get("event", "")
         tool_name = event.get("name", "")
@@ -133,8 +143,6 @@ class QueryService:
         # 人在回路：interrupt 事件 → 审批请求
         # ================================================================
         if event_type in ("on_tool_interrupt", "on_chain_interrupt"):
-            # deepagents/LangGraph 在 interrupt_on 工具被调用时触发中断
-            # 推送审批请求到前端，让用户确认或拒绝 SQL 执行
             interrupt_value = data.get("value", data.get("interrupt", ""))
             interrupt_info = self._extract_interrupt_info(
                 event_type=event_type,
@@ -145,22 +153,48 @@ class QueryService:
             return _sse_data({"approval_required": interrupt_info})
 
         # ================================================================
-        # Tool 调用结束
+        # Tool 调用结束 → stage 完成通知 + 结果（如适用）
         # ================================================================
         if event_type == "on_tool_end":
             output = data.get("output", "")
+            stage_desc = STAGE_MAP.get(tool_name, tool_name)
+            output_preview = _truncate_output(str(output), 300)
 
-            # execute_sql 的结果 → 最终 result
+            # execute_sql → 先发完成通知，再发最终结果
             if tool_name == "execute_sql":
-                return _sse_data({"result": str(output)[:2000]})
+                result = str(output)
+                return (
+                    _sse_data({
+                        "stage": f"{stage_desc} ✓",
+                        "done": True,
+                        "summary": f"查询完成，返回 {len(result)} 字符",
+                    })
+                    + _sse_data({"result": result[:3000]})
+                )
 
-            # 其他 tool 完成 → stage 完成提示
-            return None  # 不推送，减少 SSE 噪声
+            # 其他 tool → 发出完成通知 + 简短摘要
+            if output_preview and output_preview.strip():
+                return _sse_data({
+                    "stage": f"{stage_desc} ✓",
+                    "done": True,
+                    "summary": output_preview,
+                })
+            else:
+                return _sse_data({
+                    "stage": f"{stage_desc} ✓",
+                    "done": True,
+                })
 
         # ================================================================
-        # LLM token 流 → message
+        # LLM token 流 → 仅 verbose 模式或 SQL 生成阶段输出
         # ================================================================
         if event_type == "on_chat_model_stream":
+            if not self._verbose:
+                return None
+            self._message_count += 1
+            # 节流：每 5 个 chunk 输出一次，防止前端卡顿
+            if self._message_count % 5 != 0:
+                return None
             chunk = data.get("chunk", {})
             content = getattr(chunk, "content", "")
             if content and isinstance(content, str) and content.strip():
@@ -229,6 +263,24 @@ def _sse_data(payload: dict) -> str:
     不使用 event: 前缀，通过 payload 中的 key 区分事件类型。
     """
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def _truncate_output(output: str, max_len: int = 300) -> str:
+    """截断工具输出为简短预览。
+
+    参数：
+        output: 工具输出的原始字符串
+        max_len: 最大长度
+
+    返回：
+        截断后的字符串（中文友好截断）
+    """
+    if not output:
+        return ""
+    output = output.strip()
+    if len(output) <= max_len:
+        return output
+    return output[:max_len] + "..."
 
 
 # ============================================================
