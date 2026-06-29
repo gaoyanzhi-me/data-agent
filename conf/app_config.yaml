@@ -47,6 +47,18 @@ es:
 
 # llm的配置
 llm:
-  openai_api_base: https://api.siliconflow.cn/v1/
-  model_name: deepseek-ai/DeepSeek-V4-Pro
-  api_key: sk-depfhywlobpllyzexmkwoaneoqysqlindqsujbhhcwrizaun
+  # 硅基流动
+#  openai_api_base: https://api.siliconflow.cn/v1/
+#  main_model_name: deepseek-ai/DeepSeek-V4-Pro
+#  fast_model_name: deepseek-ai/DeepSeek-V4-Flash
+#  api_key: sk-depfhywlobpllyzexmkwoaneoqysqlindqsujbhhcwrizaun
+  # 小米
+  #  openai_api_base: https://token-plan-cn.xiaomimimo.com/v1
+  #  main_model_name: mimo-v2.5-pro
+  #  fast_model_name: mimo-v2.5
+  #  api_key: tp-cb2unstnqxovlzy72n30ke1hvp0oup3uehjmerm7a1ns96xk
+  # 直连DeepSeek
+  openai_api_base: https://api.deepseek.com
+  main_model_name: deepseek-v4-pro
+  fast_model_name: deepseek-v4-flash
+  api_key: sk-89353ee6706843979b71fd46764c0dd4

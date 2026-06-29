@@ -61,7 +61,8 @@ class ESConfig:
 @dataclass
 class LLMConfig:
     openai_api_base: str
-    model_name: str
+    main_model_name: str
+    fast_model_name: str
     api_key: str
 
 

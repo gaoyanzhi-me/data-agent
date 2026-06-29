@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from app.conf.app_config import app_config as _app_config
+
 
 @dataclass
 class DeepAgentConfig:
@@ -14,19 +16,20 @@ class DeepAgentConfig:
     
     包含所有可配置的参数，支持从 YAML 配置文件加载。
     """
-    
+
     # LLM 配置
-    model_name: str = "deepseek-ai/DeepSeek-V4-Pro"
-    openai_api_base: str = "https://api.siliconflow.cn/v1/"
-    api_key: str = ""
+    main_model_name: str = _app_config.llm.main_model_name  # 主 Agent 决策用
+    fast_model_name: str = _app_config.llm.fast_model_name  # Sub-Agent + 简单工具用
+    openai_api_base: str = _app_config.llm.openai_api_base
+    api_key: str = _app_config.llm.api_key
     temperature: float = 0.0
     max_tokens: int = 4096
-    
+
     # Agent 配置
     max_turns: int = 20  # 最大 Agent 循环轮数（防止无限循环）
     recursion_limit: int = 60  # LangGraph 图执行步数上限（deepagents Sub-Agent 调度消耗大）
     interrupt_on: dict = field(default_factory=lambda: {"execute_sql": True})
-    
+
     # 长期记忆配置（暂不启用 → Phase 4 预留）
     enable_memory: bool = False  # 长期记忆开关
     memory_store_type: str = "memory"  # "memory" | "sqlite" | "postgres"
@@ -40,21 +43,15 @@ class DeepAgentConfig:
     # 子智能体配置
     enable_sub_agents: bool = True  # 是否启用 Sub-Agent
     sub_agent_max_turns: int = 1  # 每个 Sub-Agent 的最大轮数（1 = 单次调用工具后直接返回，禁止重试）
-    
+
     # 检索配置
     recall_top_k: int = 5  # 召回结果数量上限
     score_threshold: float = 0.5  # 相似度阈值
-    
+
     @classmethod
     def from_app_config(cls) -> DeepAgentConfig:
-        """从 app_config 加载配置。仅覆盖来自 YAML 的字段，其余使用类默认值。"""
-        from app.conf.app_config import app_config as _app_config
-        
-        return cls(
-            model_name=_app_config.llm.model_name,
-            openai_api_base=_app_config.llm.openai_api_base,
-            api_key=_app_config.llm.api_key,
-        )
+        """从 app_config 加载配置。所有 LLM 字段的类默认值已引用 _app_config。"""
+        return cls()
 
 
 __all__ = ["DeepAgentConfig"]

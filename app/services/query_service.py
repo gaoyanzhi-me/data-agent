@@ -3,11 +3,11 @@
 将 Deep Agent 的创建、调用和 SSE 流式输出封装在服务层，
 与 API 路由解耦。遵循设计文档 `deepagents_transformation.md` §8.5 的格式约定。
 
-SSE 输出格式（极简：只含 3 种事件）：
+SSE 输出格式（3 种事件）：
 - data: {"stage": "检索字段信息"}                 — 节点/任务开始
 - data: {"stage": "检索字段信息 ✓，耗时 1.2s"}    — 节点完成（含耗时）
 - data: {"stage": "任务完成：检索相关字段，耗时 2.1s"}  — Sub-Agent 任务完成
-- data: {"result": "查询结果"}                    — 最终答案（仅 execute_sql 后）
+- data: {"result": "查询结果"}                    — execute_sql 执行结果（在此之后 SSE 流立即关闭）
 """
 
 from __future__ import annotations
@@ -89,6 +89,8 @@ class QueryService:
         self._logged_tool_starts: set = set()
         # 缓存 task 工具调用时对应的实际 Sub-Agent 类型（run_id → subagent_type）
         self._task_subagent_types: Dict[str, str] = {}
+        # execute_sql 是否已完成 — 标记后立即 break SSE 流，跳过 LLM 二次分析
+        self._sql_executed: bool = False
 
     async def query(
         self,
@@ -116,6 +118,7 @@ class QueryService:
         self._tool_start_times.clear()
         self._logged_tool_starts.clear()
         self._task_subagent_types.clear()
+        self._sql_executed = False
         # 清空表结构缓存，保证每次查询都会重新拉取一次，本次查询内重复调用则命中缓存
         clear_table_schema_cache()
 
@@ -138,6 +141,9 @@ class QueryService:
                 sse_line = self._map_event(event)
                 if sse_line:
                     yield sse_line
+                # execute_sql 结果已推送，立即结束 SSE 流，跳过 LLM 二次分析
+                if self._sql_executed:
+                    break
 
         except asyncio.CancelledError:
             logger.warning("Query cancelled by client")
@@ -206,8 +212,9 @@ class QueryService:
 
             output = data.get("output", "")
 
-            # execute_sql → 日志打印结果摘要
+            # execute_sql → 日志打印结果摘要，并开启后续 LLM token 推送
             if tool_name == "execute_sql_tool":
+                self._sql_executed = True
                 result_preview = _truncate(str(output), 300)
                 logger.info(
                     "--- {} 完成 --- 耗时: {} ---\n{}",
@@ -219,6 +226,17 @@ class QueryService:
                 )
 
             return _sse_data({"stage": display_name})
+
+        # ---- LLM Token 流式推送（仅主 Agent 最终回复，过滤 Sub-Agent 内部推理）----
+        if event_type == "on_chat_model_stream":
+            if not self._sql_executed:
+                return None
+            chunk = data.get("chunk")
+            if chunk and hasattr(chunk, "content") and chunk.content:
+                content = chunk.content
+                if isinstance(content, str) and content.strip():
+                    return _sse_data({"message": content})
+            return None
 
         # ---- Chain 级别事件（Sub-Agent 调度）----
         # 只打印用户定义的 Sub-Agent，过滤 deepagents 内部中间件节点

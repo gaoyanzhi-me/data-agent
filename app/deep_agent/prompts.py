@@ -24,7 +24,7 @@ NL2SQL_SYSTEM_PROMPT = """你是一个 NL2SQL 查询智能体，将用户自然�
 2. **并行检索** → 同时调用 `recall_column`、`recall_metric` 两个 Sub-Agent，并调用 `search_values(keywords=[...])` 批量检索字段取值（所有实体名一次传入，禁止逐个调用）
 3. **获取表结构** → `get_table_schema_tool(table_names=[...])` 一次传入所有需要的表名，禁止逐表调用
 4. **生成 SQL** → 将检索结果 + 表结构信息 + 用户问题作为 task 描述完整传给 `sql-generator` Sub-Agent，sql-generator 已拥有全部上下文，禁止再次调用 `get_table_schema_tool`
-5. **执行查询** → `execute_sql`，`execute_sql` 内部会先做 EXPLAIN 校验，失败则直接返回错误
+5. **执行查询（强制）** → `sql-generator` 返回 SQL 后，**必须立即调用 `execute_sql`，不输出任何文字**。这是硬性要求：收到 SQL → 直接执行，跳过一切分析和总结
 
 ## 执行纪律（硬性规则，必须遵守）
 
