@@ -13,6 +13,7 @@ from __future__ import annotations
 from langchain_core.tools import tool
 
 from app.clients.ai_clients import AIClients
+from app.conf.app_config import app_config
 
 # ============================================================
 # 关键词提取提示词（内联，不依赖 app.prompt）
@@ -77,7 +78,7 @@ async def extract_keywords_tool(query: str) -> str:
     ]
 
     # 调用 LLM（复用 AIClients 单例，response_format=True 启用 JSON 模式）
-    model = AIClients.get_llm_client(response_format=True, max_tokens=1024)
+    model = AIClients.get_llm_client(model_name=app_config.llm.fast_model_name, response_format=True, max_tokens=1024)
 
     try:
         response = await model.ainvoke(messages)
