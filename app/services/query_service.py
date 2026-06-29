@@ -4,9 +4,10 @@
 与 API 路由解耦。遵循设计文档 `deepagents_transformation.md` §8.5 的格式约定。
 
 SSE 输出格式（极简：只含 3 种事件）：
-- data: {"stage": "检索字段信息"}           — 节点开始
-- data: {"stage": "检索字段信息 ✓"}        — 节点完成
-- data: {"result": "查询结果"}              — 最终答案（仅 execute_sql 后）
+- data: {"stage": "检索字段信息"}                 — 节点/任务开始
+- data: {"stage": "检索字段信息 ✓，耗时 1.2s"}    — 节点完成（含耗时）
+- data: {"stage": "任务完成：检索相关字段，耗时 2.1s"}  — Sub-Agent 任务完成
+- data: {"result": "查询结果"}                    — 最终答案（仅 execute_sql 后）
 """
 
 from __future__ import annotations
@@ -80,6 +81,8 @@ class QueryService:
         self._tool_start_times: Dict[tuple, float] = {}
         # 记录已打印过"开始"的工具名，同一工具多次调用只打印一次开始日志
         self._logged_tool_starts: set = set()
+        # 缓存 task 工具调用时对应的实际 Sub-Agent 类型（run_id → subagent_type）
+        self._task_subagent_types: Dict[str, str] = {}
 
     async def query(
         self,
@@ -106,6 +109,7 @@ class QueryService:
         # 每次查询重置工具调用跟踪状态
         self._tool_start_times.clear()
         self._logged_tool_starts.clear()
+        self._task_subagent_types.clear()
 
         try:
             agent = create_nl2sql_agent(
@@ -155,23 +159,42 @@ class QueryService:
 
         # ---- Tool 开始 ----
         if event_type == "on_tool_start":
-            stage_desc = STAGE_MAP.get(tool_name, tool_name)
+            # 特殊处理：task 工具（Sub-Agent 调度），提取实际子 Agent 名称
+            if tool_name == "task":
+                subagent_type = _extract_subagent_type(data)
+                self._task_subagent_types[run_id] = subagent_type
+                stage_desc = STAGE_MAP.get(subagent_type, subagent_type)
+                display_name = f"执行任务：{stage_desc}"
+                # task 工具每次调用都是不同的 Sub-Agent，每次都打印"开始"
+                logger.info("--- {} --- 开始 ---", display_name)
+            else:
+                stage_desc = STAGE_MAP.get(tool_name, tool_name)
+                display_name = stage_desc
+                # 同一工具只打印一次"开始"日志（避免并行调用刷屏）
+                if tool_name not in self._logged_tool_starts:
+                    self._logged_tool_starts.add(tool_name)
+                    logger.info("--- {} ({}) 开始 ---", stage_desc, tool_name)
+
             # 用 (tool_name, run_id) 精确记录每次调用的开始时间
             self._tool_start_times[(tool_name, run_id)] = time.time()
-
-            # 同一工具只打印一次"开始"日志（避免并行调用刷屏）
-            if tool_name not in self._logged_tool_starts:
-                self._logged_tool_starts.add(tool_name)
-                logger.info("--- {} ({}) 开始 ---", stage_desc, tool_name)
-            return _sse_data({"stage": stage_desc})
+            return _sse_data({"stage": display_name})
 
         # ---- Tool 完成 ----
         if event_type == "on_tool_end":
-            stage_desc = STAGE_MAP.get(tool_name, tool_name)
             start_time = self._tool_start_times.pop((tool_name, run_id), None)
-            elapsed = f"{time.time() - start_time:.3f}s" if start_time else "?"
-            # 清除已记录标记，允许下次该工具被调用时再打印"开始"
-            self._logged_tool_starts.discard(tool_name)
+            elapsed = f"{time.time() - start_time:.1f}s" if start_time else "?"
+
+            # 特殊处理：task 工具 → 从缓存读取实际 Sub-Agent 名称
+            if tool_name == "task":
+                subagent_type = self._task_subagent_types.pop(run_id, "task")
+                stage_desc = STAGE_MAP.get(subagent_type, subagent_type)
+                display_name = f"任务完成：{stage_desc}，耗时 {elapsed}"
+                logger.info("--- {} ---", display_name)
+            else:
+                stage_desc = STAGE_MAP.get(tool_name, tool_name)
+                display_name = f"{stage_desc} ✓，耗时 {elapsed}"
+                self._logged_tool_starts.discard(tool_name)
+                logger.info("--- {} ({}) 完成 --- 耗时: {} ---", stage_desc, tool_name, elapsed)
 
             output = data.get("output", "")
 
@@ -179,16 +202,15 @@ class QueryService:
             if tool_name == "execute_sql_tool":
                 result_preview = _truncate(str(output), 300)
                 logger.info(
-                    "--- {} ({}) 完成 --- 耗时: {} ---\n{}",
-                    stage_desc, tool_name, elapsed, result_preview,
+                    "--- {} 完成 --- 耗时: {} ---\n{}",
+                    stage_desc, elapsed, result_preview,
                 )
                 return (
-                    _sse_data({"stage": f"{stage_desc} ✓"})
+                    _sse_data({"stage": display_name})
                     + _sse_data({"result": str(output)[:3000]})
                 )
 
-            logger.info("--- {} ({}) 完成 --- 耗时: {} ---", stage_desc, tool_name, elapsed)
-            return _sse_data({"stage": f"{stage_desc} ✓"})
+            return _sse_data({"stage": display_name})
 
         # ---- Chain 级别事件（Sub-Agent 调度）----
         # 只打印用户定义的 Sub-Agent，过滤 deepagents 内部中间件节点
@@ -230,6 +252,19 @@ def _truncate(s: str, max_len: int) -> str:
     if len(s) <= max_len:
         return s
     return s[:max_len] + "…"
+
+
+def _extract_subagent_type(data: dict) -> str:
+    """从 task 工具的 on_tool_start 事件 data 中提取 subagent_type。
+    
+    deepagents 的 SubAgentMiddleware 会将子 Agent 封装为名为 "task" 的 StructuredTool，
+    输入 schema 为 TaskToolSchema(subagent_type, description)。
+    通过 data["input"]["subagent_type"] 获取实际调用的子 Agent 名称。
+    """
+    tool_input = data.get("input", {})
+    if isinstance(tool_input, dict):
+        return tool_input.get("subagent_type", "task")
+    return "task"
 
 
 # ============================================================
