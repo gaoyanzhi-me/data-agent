@@ -4,8 +4,8 @@
 组装所有 Tool 和 Sub-Agent，配置 System Prompt 和中断策略。
 
 核心架构：
-- 主 Agent：DeepSeek-V4-Pro LLM + 5 个 Tool + 3 个 Sub-Agent
-- 四路 LLM（extract_keywords + 3 个 Sub-Agent）全并行执行
+- 主 Agent：DeepSeek-V4-Pro LLM + 5 个 Tool + 4 个 Sub-Agent
+- 四路 LLM（extract_keywords + 3 个召回 Sub-Agent）全并行执行 + 1 路 SQL 生成 Sub-Agent
 - 长期记忆保留但不启用（memory=None），每次 invoke() 创建全新上下文
 - execute_sql 执行前需要人工审批（interrupt_on）
 """
@@ -22,6 +22,7 @@ from app.deep_agent.prompts import get_system_prompt
 from app.deep_agent.sub_agents import (
     column_recaller_def,
     metric_recaller_def,
+    sql_generator_def,
     value_recaller_def,
 )
 from app.deep_agent.tools import (
@@ -74,6 +75,7 @@ def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None, interrupt_on: 
         column_recaller_def,       # 字段召回 Sub-Agent（独立 LLM + Qdrant）
         metric_recaller_def,       # 指标召回 Sub-Agent（独立 LLM + Qdrant）
         value_recaller_def,        # 取值召回 Sub-Agent（独立 LLM + ES）
+        sql_generator_def,         # SQL 生成 Sub-Agent（独立 LLM + 表结构/校验）
     ]
 
     # 4. 获取 System Prompt
@@ -100,6 +102,8 @@ def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None, interrupt_on: 
         memory=None,               # 长期记忆：保留但不启用
         skills=skills,             # Phase 2 启用两个技能
     )
+    # 注意：recursion_limit 在 invoke() 时通过 config 字典传入
+    #      见 query_service.py: {"recursion_limit": config.recursion_limit}
 
     return agent
 

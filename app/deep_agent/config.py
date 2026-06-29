@@ -24,12 +24,19 @@ class DeepAgentConfig:
     
     # Agent 配置
     max_turns: int = 20  # 最大 Agent 循环轮数（防止无限循环）
+    recursion_limit: int = 50  # LangGraph 图执行步数上限（默认 25 不够 NL2SQL）
     interrupt_on: dict = field(default_factory=lambda: {"execute_sql": True})
     
-    # 长期记忆配置（暂不启用）
+    # 长期记忆配置（暂不启用 → Phase 4 预留）
     enable_memory: bool = False  # 长期记忆开关
     memory_store_type: str = "memory"  # "memory" | "sqlite" | "postgres"
-    
+    memory_store_path: str = ""  # SQLite/Postgres 存储路径
+
+    # 上下文管理配置（Phase 4）
+    use_virtual_filesystem: bool = True  # 是否使用虚拟文件系统卸载大结果
+    context_max_tokens: int = 16000  # 主 Agent 上下文 token 上限（超过后卸载到文件）
+    file_workspace: str = "/workspace"  # 虚拟文件系统工作目录
+
     # 子智能体配置
     enable_sub_agents: bool = True  # 是否启用 Sub-Agent
     sub_agent_max_turns: int = 5  # 每个 Sub-Agent 的最大轮数
@@ -50,8 +57,14 @@ class DeepAgentConfig:
             temperature=0.0,
             max_tokens=4096,
             max_turns=20,
+            recursion_limit=50,
             interrupt_on={"execute_sql": True},
-            enable_memory=False,  # 长期记忆暂不启用
+            enable_memory=False,  # Phase 4: 长期记忆暂不启用
+            memory_store_type="memory",
+            memory_store_path="",
+            use_virtual_filesystem=True,  # Phase 4: 启用虚拟文件系统
+            context_max_tokens=16000,
+            file_workspace="/workspace",
             enable_sub_agents=True,
             sub_agent_max_turns=5,
             recall_top_k=10,

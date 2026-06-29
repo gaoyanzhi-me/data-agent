@@ -11,10 +11,12 @@ deepagents 框架会：
 
 from app.deep_agent.sub_agents.column_recaller import column_recaller_def
 from app.deep_agent.sub_agents.metric_recaller import metric_recaller_def
+from app.deep_agent.sub_agents.sql_generator import sql_generator_def
 from app.deep_agent.sub_agents.value_recaller import value_recaller_def
 
 __all__ = [
     "column_recaller_def",
     "metric_recaller_def",
+    "sql_generator_def",
     "value_recaller_def",
 ]
