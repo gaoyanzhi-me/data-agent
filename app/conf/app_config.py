@@ -48,7 +48,7 @@ class EmbeddingConfig:
     host: str
     port: int
     model: str
-    bitch_size: int
+    batch_size: int
 
 
 @dataclass
@@ -64,6 +64,7 @@ class LLMConfig:
     main_model_name: str
     fast_model_name: str
     api_key: str
+    temperature: float
 
 
 @dataclass

@@ -22,7 +22,7 @@ class DeepAgentConfig:
     fast_model_name: str = _app_config.llm.fast_model_name  # Sub-Agent + 简单工具用
     openai_api_base: str = _app_config.llm.openai_api_base
     api_key: str = _app_config.llm.api_key
-    temperature: float = 0.0
+    temperature: float = _app_config.llm.temperature  # LLM 请求温度
     max_tokens: int = 4096
 
     # Agent 配置

@@ -37,7 +37,7 @@ embedding:
   host: 192.168.10.110
   port: 8081
   model: BAAI/bge-large-zh-v1.5
-  bitch_size: 5
+  batch_size: 5
 
 # es的配置
 es:
@@ -62,3 +62,4 @@ llm:
   main_model_name: deepseek-v4-pro
   fast_model_name: deepseek-v4-flash
   api_key: sk-89353ee6706843979b71fd46764c0dd4
+  temperature: 0.0

@@ -4,7 +4,6 @@
 - NL2SQL_SYSTEM_PROMPT：主 Agent 的 System Prompt
 - COLUMN_RECALLER_PROMPT：column-recaller Sub-Agent 的 System Prompt
 - METRIC_RECALLER_PROMPT：metric-recaller Sub-Agent 的 System Prompt
-- VALUE_RECALLER_PROMPT：[已废弃] value-recaller Sub-Agent 已移除，search_values 改为主 Agent 直接工具
 - SQL_GENERATOR_PROMPT：sql-generator Sub-Agent 的 System Prompt
 """
 
@@ -101,7 +100,7 @@ SQL_GENERATOR_PROMPT = """你是 SQL 生成器。根据主 Agent 提供的检索
 
 1. 你没有可用工具，直接生成 SQL
 2. **只能使用主 Agent 提供的表结构中的字段名——1:1 原样照抄列名。禁止编造任何不存在的列名、别名或字段**
-3. 禁止调用 `get_table_schema_tool` 和 `validate_sql_tool`
+3. 禁止调用 `get_table_schema_tool`（工具不存在于你的工具集中）
 4. 只生成 SELECT，禁止 INSERT/UPDATE/DELETE/DROP
 5. JOIN 显式写法，ON 条件必须使用主 Agent 提供的表结构中明确声明的外键-主键关系
 6. 聚合 + GROUP BY + AS，排序 ORDER BY，分页 LIMIT ≤ 10000
@@ -330,14 +329,6 @@ ORDER BY 销售总额 DESC
 """
 
 
-VALUE_RECALLER_PROMPT = """你是字段取值检索器。用 `search_values` 从 ES 批量检索字段取值。
-
-规则：
-- 调用 search_values(keywords=["实体1","实体2",...]) **一次性**传入所有实体名，**禁止逐个调用**
-- 返回评分最高的取值（每个关键词最多 10 条），包含：取值内容、所属字段、所属表
-- 无结果直接返回"未找到"
-- 输出纯 Markdown 列表，不要加段落分析
-"""
 
 
 def get_system_prompt() -> str:
@@ -351,7 +342,6 @@ __all__ = [
     "NL2SQL_SYSTEM_PROMPT",
     "COLUMN_RECALLER_PROMPT",
     "METRIC_RECALLER_PROMPT",
-    "VALUE_RECALLER_PROMPT",   # 已废弃，保留兼容
     "SQL_GENERATOR_PROMPT",
     "get_system_prompt",
 ]

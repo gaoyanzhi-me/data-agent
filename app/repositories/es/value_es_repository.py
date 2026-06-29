@@ -2,6 +2,7 @@ import asyncio
 
 from elasticsearch import AsyncElasticsearch
 
+from app.conf.app_config import app_config
 from app.models.es.value_info_es import ValueInfoEs
 
 
@@ -9,7 +10,10 @@ class ValueESRepository:
     """
     es全文搜索操作的持久层类: 对字段取值进行保存和全文检索
     """
-    es_index_name = "data-agent_values"
+
+    def __init__(self, client: AsyncElasticsearch):
+        self.client = client
+        self.es_index_name = app_config.es.index_name
 
     es_index_mappings = {
         "dynamic": False,
@@ -23,9 +27,6 @@ class ValueESRepository:
             "table_name": {"type": "keyword"},
         }
     }
-
-    def __init__(self, client: AsyncElasticsearch):
-        self.client = client
 
     async def ensure_index(self):
         """

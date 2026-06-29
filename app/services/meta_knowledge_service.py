@@ -116,59 +116,53 @@ class MetaKnowledgeService:
 
         return column_infos
 
-    async def _save_column_infos_to_qdrant(self, column_infos: list[ColumnInfoMySQL]):
+    async def _vectorize_and_upsert_to_qdrant(
+        self, items: list, convert_fn, qdrant_repo
+    ):
+        """通用方法：构建 points → 批量向量化 → upsert 到 Qdrant。
+
+        每个 item 生成 3+n 个向量点（name/description + n 个 alias），
+        使用确定性 UUID 支持幂等 upsert。
         """
-        为字段信息建立向量索引
-        """
-        # 确保存储字段的向量集合存在
-        await self.column_qdrant_repo.ensure_collection()
-        # 定义列表收集封装数据
+        await qdrant_repo.ensure_collection()
         points: list[dict] = []
-        # 遍历存储所有字段的列表
-        for column_info in column_infos:
-            payload = MetaKnowledgeService._convert_column_info_from_mysql_to_qdrant(column_info)
-            # name — 使用确定性ID以支持 upsert（已存在则更新向量）
-            name_id = get_confirm_uuid(f"{column_info.id}_name")
+        for item in items:
+            payload = convert_fn(item)
             points.append({
-                "id": name_id,
-                "embedding_text": column_info.name,
-                "payload": payload
+                "id": get_confirm_uuid(f"{item.id}_name"),
+                "embedding_text": item.name,
+                "payload": payload,
             })
-            # description — 使用确定性ID以支持 upsert
-            desc_id = get_confirm_uuid(f"{column_info.id}_desc")
             points.append({
-                "id": desc_id,
-                "embedding_text": column_info.description,
-                "payload": payload
+                "id": get_confirm_uuid(f"{item.id}_desc"),
+                "embedding_text": item.description,
+                "payload": payload,
             })
-            # alias — 使用确定性ID以支持 upsert
-            for idx, alia in enumerate(column_info.alias):
-                alias_id = get_confirm_uuid(f"{column_info.id}_alias_{idx}")
+            for idx, alia in enumerate(item.alias):
                 points.append({
-                    "id": alias_id,
+                    "id": get_confirm_uuid(f"{item.id}_alias_{idx}"),
                     "embedding_text": alia,
-                    "payload": payload
+                    "payload": payload,
                 })
-        # 获取所有向量文本
-        embedding_texts = [point["embedding_text"] for point in points]
-        # 定义批次
-        batch_size = app_config.embedding.bitch_size
-        # 定义向量列表
+
+        embedding_texts = [p["embedding_text"] for p in points]
+        batch_size = app_config.embedding.batch_size
         embeddings: list[list[float]] = []
-        # 遍历所有文本呢
         for i in range(0, len(embedding_texts), batch_size):
-            # 获取批次文本
-            batch_embedding_texts = embedding_texts[i:i + batch_size]
-            # 转换向量 list[list[float]]
-            batch_embedding = await self.embedding_manager.batch_vectorization(batch_embedding_texts)
-            # 加入向量列表
-            embeddings.extend(batch_embedding)
-        # 获取所有id
-        ids = [point["id"] for point in points]
-        # 获取所有的payload
-        payloads = [point["payload"] for point in points]
-        # 保存字段数据到向量数据库
-        await self.column_qdrant_repo.upsert_column_embeddings(ids, embeddings, payloads)
+            batch = embedding_texts[i:i + batch_size]
+            embeddings.extend(await self.embedding_manager.batch_vectorization(batch))
+
+        ids = [p["id"] for p in points]
+        payloads = [p["payload"] for p in points]
+        await qdrant_repo.upsert_column_embeddings(ids, embeddings, payloads)
+
+    async def _save_column_infos_to_qdrant(self, column_infos: list[ColumnInfoMySQL]):
+        """为字段信息建立向量索引。"""
+        await self._vectorize_and_upsert_to_qdrant(
+            items=column_infos,
+            convert_fn=self._convert_column_info_from_mysql_to_qdrant,
+            qdrant_repo=self.column_qdrant_repo,
+        )
 
     @staticmethod
     def _convert_column_info_from_mysql_to_qdrant(column_info: ColumnInfoMySQL) -> ColumnInfoQdrant:
@@ -265,57 +259,12 @@ class MetaKnowledgeService:
         return metric_infos
 
     async def _save_metric_infos_to_qdrant(self, metric_infos: list[MetricInfoMySQL]):
-        """
-        为指标信息建立向量索引
-        :param metric_infos:
-        :return:
-        """
-        await self.metric_qdrant_repo.ensure_collection()
-        points = []
-        for metric_info in metric_infos:
-            payload = self._convert_metric_info_from_mysql_to_qdrant(metric_info)
-            # name — 使用确定性ID以支持 upsert（已存在则更新向量）
-            name_id = get_confirm_uuid(f"{metric_info.id}_name")
-            points.append({
-                "id": name_id,
-                "embedding_text": metric_info.name,
-                "payload": payload
-            })
-            # description — 使用确定性ID以支持 upsert
-            desc_id = get_confirm_uuid(f"{metric_info.id}_desc")
-            points.append({
-                "id": desc_id,
-                "embedding_text": metric_info.description,
-                "payload": payload
-            })
-            # alias — 使用确定性ID以支持 upsert
-            for idx, alia in enumerate(metric_info.alias):
-                alias_id = get_confirm_uuid(f"{metric_info.id}_alias_{idx}")
-                points.append({
-                    "id": alias_id,
-                    "embedding_text": alia,
-                    "payload": payload
-                })
-        embedding_texts: list[str] = [point["embedding_text"] for point in points]
-        # 定义批次
-        batch_size = app_config.embedding.bitch_size
-        # 定义向量列表
-        embeddings: list[list[float]] = []
-        # 遍历所有文本呢
-        for i in range(0, len(embedding_texts), batch_size):
-            # 获取批次文本
-            batch_embedding_texts = embedding_texts[i:i + batch_size]
-            # 转换向量 list[list[float]]
-            batch_embedding = await self.embedding_manager.batch_vectorization(batch_embedding_texts)
-            # 加入向量列表
-            embeddings.extend(batch_embedding)
-
-        # 获取所有id
-        ids = [point["id"] for point in points]
-        # 获取所有的payload
-        payloads = [point["payload"] for point in points]
-        # 保存字段数据到向量数据库
-        await self.metric_qdrant_repo.upsert_column_embeddings(ids, embeddings, payloads)
+        """为指标信息建立向量索引。"""
+        await self._vectorize_and_upsert_to_qdrant(
+            items=metric_infos,
+            convert_fn=self._convert_metric_info_from_mysql_to_qdrant,
+            qdrant_repo=self.metric_qdrant_repo,
+        )
 
     def _convert_metric_info_from_mysql_to_qdrant(self, metric_info: MetricInfoMySQL) -> MetricInfoQdrant:
         """

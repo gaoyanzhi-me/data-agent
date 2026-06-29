@@ -72,7 +72,7 @@ class AIClients():
 
             client = ChatOpenAI(
                 model_name=model_name,
-                temperature=0,
+                temperature=app_config.llm.temperature,
                 openai_api_key=api_key,
                 openai_api_base=base_url,
                 **kwargs,
