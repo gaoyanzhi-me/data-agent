@@ -311,6 +311,66 @@ ORDER BY dr.region_name, 月份, tn.rn
 - [ ] 每个 JOIN ON 条件中的字段是否在主 Agent 提供的表结构中存在且关系正确？
 - [ ] 是否使用了主 Agent 明确提供的外键列来写 JOIN 条件？
 
+## ONLY_FULL_GROUP_BY 合规（MySQL 必检）
+
+生产环境开启了 `sql_mode=only_full_group_by`，以下规则必须遵守：
+
+### 原则 1：SELECT/GROUP BY/PARTITION BY 表达式必须一致
+
+CTE 内层 SELECT 中的**所有非聚合列**、**窗口函数 PARTITION BY** 和 **ORDER BY** 中的表达式，都必须以完全相同的形式出现在 GROUP BY 中。
+
+```sql
+-- ❌ 错误：SELECT 用 CONCAT 格式化，GROUP BY 用 FLOOR——不同表达式！
+SELECT CONCAT(FLOOR(date_id/10000), '-', ...) AS 时间, ...
+GROUP BY ..., FLOOR(date_id/100), ...
+
+-- ❌ 错误：窗口函数 PARTITION BY 引用 SELECT 别名（MySQL 不支持）
+FLOOR(date_id/100) AS month_key,
+ROW_NUMBER() OVER (PARTITION BY ..., month_key ...)
+
+-- ✅ 正确：SELECT/PARTITION BY/GROUP BY 都用同一个简单表达式
+SELECT FLOOR(date_id / 100) % 100 AS 月份, ...
+ROW_NUMBER() OVER (PARTITION BY ..., FLOOR(date_id/100) % 100 ...)
+GROUP BY ..., FLOOR(date_id/100) % 100, ...
+```
+
+### 原则 2：需要格式化显示时用「中间列 + 外层 SELECT」模式
+
+如果需要在结果中展示格式化字符串（如 `"2025-01"`），不要在内层 SELECT 中写 CONCAT：
+1. 内层 SELECT 定义简单表达式列 → `FLOOR(date_id/100) AS month_key`
+2. 内层 GROUP BY 和窗口函数都用简单表达式 → `FLOOR(date_id/100)`
+3. 外层 SELECT 用别名做格式化 → `CONCAT(FLOOR(month_key/100), '-', LPAD(month_key%100, 2, '0')) AS 时间`
+
+```sql
+WITH cte AS (
+    SELECT
+        dr.region_name AS 地区,
+        FLOOR(fo.date_id / 100) AS month_key,        -- 内层：简单表达式 + 别名
+        dp.product_name AS 商品名,
+        SUM(fo.order_quantity) AS 销量,
+        ROW_NUMBER() OVER (
+            PARTITION BY dr.region_name, FLOOR(fo.date_id / 100)  -- 窗口函数：原始表达式
+            ORDER BY SUM(fo.order_quantity) DESC
+        ) AS rn
+    FROM fact_order fo
+    JOIN dim_region dr ON fo.region_id = dr.region_id
+    JOIN dim_product dp ON fo.product_id = dp.product_id
+    WHERE fo.date_id BETWEEN 20250101 AND 20250331
+    GROUP BY dr.region_name, FLOOR(fo.date_id / 100), dp.product_name  -- GROUP BY：原始表达式
+)
+SELECT
+    地区,
+    CONCAT(FLOOR(month_key/100), '-', LPAD(month_key%100, 2, '0')) AS 时间,  -- 外层：别名格式化
+    商品名, 销量
+FROM cte
+WHERE rn <= 3
+ORDER BY 地区, 时间, rn
+```
+
+### 原则 3：MySQL 不支持 LATERAL VIEW
+
+`LATERAL VIEW` 是 Hive 的语法，MySQL 不识别。不要在 SQL 中使用。
+
 ## 输出格式
 
 输出纯 SQL 代码块（```sql），附字段说明。不输出任何分析或解释文字。
@@ -335,7 +395,14 @@ ORDER BY 销售总额 DESC
 # SQL 修复 Prompt（execute_sql_tool 校验失败时自动调用 LLM 修复）
 # =============================================================================
 
-FIX_SQL_PROMPT = """你是 MySQL SQL 修复专家。根据错误信息修复以下 SQL。**只输出修复后的 SQL（```sql 代码块），不要任何解释。**
+FIX_SQL_PROMPT = """你是 MySQL 8.0 SQL 修复专家。根据错误信息修复以下 SQL。**只修复导致校验失败的语法问题，不改变查询的任何业务逻辑。**
+
+**只输出修复后的 SQL（```sql 代码块），不要任何解释。**
+
+## 最小修复原则（必须严格遵守）
+
+- 修复后 SQL 返回的行数和数据必须与原始 SQL **完全一致**
+- **禁止**改变：LIMIT 值、WHERE 条件、JOIN 条件、聚合函数、窗口函数逻辑（PARTITION BY / ORDER BY 列和升降序）、返回列的数量和含义
 
 ## 原始 SQL
 {sql}
@@ -343,26 +410,54 @@ FIX_SQL_PROMPT = """你是 MySQL SQL 修复专家。根据错误信息修复以�
 ## 错误信息
 {error}
 
-## 常见 MySQL 错误修复规则
+## ONLY_FULL_GROUP_BY（错误码 1055）修复方法
 
-### ONLY_FULL_GROUP_BY（错误码 1055）
-- SELECT 列表中所有非聚合列都必须出现在 GROUP BY 子句中
-- **窗口函数的 PARTITION BY 和 ORDER BY 中的表达式也必须在 GROUP BY 中**（MySQL 8.0+ ONLY_FULL_GROUP_BY 强制要求）
-- **推荐策略：引入中间列**。在 CTE 子查询中用简单表达式（如 `FLOOR(date_id/100)`）同时出现在 SELECT 和 GROUP BY 中，外层 SELECT 再做格式化。不要硬把复杂表达式塞进 GROUP BY
-- 不要在 SELECT/WINDOW 中用复杂表达式、在 GROUP BY 中用简单表达式——两者必须一致
+**唯一允许的修复策略：引入中间列别名。**
 
-### Unknown column
-- 检查字段名拼写、表别名是否正确
-- 用 `get_table_schema` 确认字段名是否存在
+在 CTE 内层 SELECT 中增加一个简单表达式列并给别名（如 `FLOOR(date_id/100) AS month_key`），
+但 **GROUP BY 和窗口函数中必须使用原始表达式**（如 `FLOOR(date_id/100)`），**不能使用别名**（MySQL 窗口函数不支持别名引用）。
+外层 SELECT 中使用别名做格式化：`CONCAT(FLOOR(month_key/100), '-', LPAD(month_key%100, 2, '0'))`。
+
+修正模板：
+```sql
+WITH cte AS (
+    SELECT
+        col_a,
+        FLOOR(date_id / 100) AS month_key,     -- SELECT 中用别名（供外层引用）
+        SUM(amount) AS total,
+        ROW_NUMBER() OVER (
+            PARTITION BY col_a, FLOOR(date_id / 100)   -- 窗函数用原始表达式，不用别名！
+            ORDER BY SUM(amount) DESC
+        ) AS rn
+    FROM fact_table t
+    JOIN dim_table d ON t.id = d.id
+    WHERE ...
+    GROUP BY col_a, FLOOR(date_id / 100), ...           -- GROUP BY 用原始表达式，不用别名！
+)
+SELECT col_a, CONCAT(FLOOR(month_key/100), '-', LPAD(month_key%100, 2, '0')) AS display_time, total
+FROM cte
+WHERE rn <= 3
+ORDER BY col_a, month_key, rn                           -- 外层 ORDER BY 可用别名
+```
+
+**关键约束：**
+- GROUP BY 和窗口函数 PARTITION BY / ORDER BY 中必须写 `FLOOR(date_id/100)`，**不能**写 `month_key`
+- SELECT 和外层引用中写 `month_key` 别名
+- 中间列表达式必须足够简单（仅涉及算术运算和单个字段）
+
+## 其他错误修复
+
+### Unknown column / doesn't exist
+- 检查字段名拼写、表别名是否正确（不改变字段本身）
 
 ### Column ambiguous
-- 为歧义字段添加表前缀（如 `f.id` 而非 `id`）
+- 为歧义字段添加表前缀（如 `t.id`），不改动其他任何内容
 
 ### syntax error
-- 检查关键字拼写、括号配对、逗号位置、引号配对
-- MySQL 保留字（order/group/key/status/rank 等）需用反引号包裹
+- 检查关键字拼写、括号配对、逗号、引号
+- MySQL 保留字用反引号包裹
 
-### 输出格式
+## 输出格式
 ```sql
 <修复后的完整 SQL>
 ```"""

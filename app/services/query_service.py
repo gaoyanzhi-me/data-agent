@@ -171,7 +171,9 @@ class QueryService:
             except Exception:
                 logger.exception("Agent event producer failed")
             finally:
-                await output.put(None)  # Sentinel
+                # 先解除进度消费者的阻塞，再发结束信号
+                progress_queue.put_nowait(None)
+                await output.put(None)  # 唯一定时器 Sentinel
 
         async def produce_progress():
             """消费进度队列，将工具内部进度推入统一队列。"""
@@ -182,23 +184,17 @@ class QueryService:
                         break
                     await output.put(_sse_data({"stage": msg}))
             except asyncio.CancelledError:
-                logger.warning("Progress producer cancelled")
-            except Exception:
-                logger.exception("Progress producer failed")
-            finally:
-                await output.put(None)  # Sentinel
+                pass
 
         agent_task = asyncio.create_task(produce_agent_events())
         progress_task = asyncio.create_task(produce_progress())
 
-        sentinels = 0
         try:
-            while sentinels < 2:
+            while True:
                 item = await output.get()
                 if item is None:
-                    sentinels += 1
-                else:
-                    yield item
+                    break
+                yield item
         except asyncio.CancelledError:
             logger.warning("Query cancelled by client")
             yield _sse_data({"error": "查询已取消"})
@@ -206,9 +202,11 @@ class QueryService:
             logger.exception("Query execution failed")
             yield _sse_data({"error": f"查询执行失败: {e}"})
         finally:
-            # 确保进度队列消费者退出
-            await progress_queue.put(None)
-            # 等待两个 producer 任务完成
+            # 兜底：确保进度队列消费者退出
+            try:
+                progress_queue.put_nowait(None)
+            except asyncio.QueueFull:
+                pass
             await asyncio.gather(agent_task, progress_task, return_exceptions=True)
 
     # -------- 事件映射 --------
