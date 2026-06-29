@@ -14,7 +14,6 @@ from langchain_core.tools import tool
 from app.clients.mysql_client_manager import mysql_client_manager_meta
 from app.repositories.mysql.meta_mysql_repository import MetaMysqlRepository
 
-
 # 单次查询内的表结构缓存：key 为排序后的表名元组，value 为格式化后的 Markdown 结果
 _table_schema_cache: dict[tuple[str, ...], str] = {}
 

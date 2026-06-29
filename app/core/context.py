@@ -4,8 +4,8 @@
 参数2：指定默认值，当未显式设置reqeust_id时，获取到的值为1
 """
 import asyncio
-
 from contextvars import ContextVar
+from typing import Optional
 
 _req_id_context_var: ContextVar[int] = ContextVar("request_id", default=1)
 
@@ -16,6 +16,23 @@ def set_request_id(request_id: int):
 
 def get_request_id() -> int:
     return _req_id_context_var.get()
+
+
+# ---- 进度队列（工具内部向前端推送进度消息） ----
+
+_progress_queue_var: ContextVar[Optional["asyncio.Queue"]] = ContextVar(
+    "progress_queue", default=None,
+)
+
+
+def set_progress_queue(q: "asyncio.Queue") -> None:
+    """设置当前请求的进度队列（由 QueryService 在每次 query 时调用）。"""
+    _progress_queue_var.set(q)
+
+
+def get_progress_queue() -> Optional["asyncio.Queue"]:
+    """获取当前请求的进度队列。工具内部通过此函数获取队列来推送进度。"""
+    return _progress_queue_var.get(None)
 
 
 if __name__ == "__main__":

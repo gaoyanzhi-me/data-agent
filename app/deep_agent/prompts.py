@@ -331,6 +331,43 @@ ORDER BY 销售总额 DESC
 
 
 
+# =============================================================================
+# SQL 修复 Prompt（execute_sql_tool 校验失败时自动调用 LLM 修复）
+# =============================================================================
+
+FIX_SQL_PROMPT = """你是 MySQL SQL 修复专家。根据错误信息修复以下 SQL。**只输出修复后的 SQL（```sql 代码块），不要任何解释。**
+
+## 原始 SQL
+{sql}
+
+## 错误信息
+{error}
+
+## 常见 MySQL 错误修复规则
+
+### ONLY_FULL_GROUP_BY（错误码 1055）
+- SELECT 列表中所有非聚合列都必须出现在 GROUP BY 子句中
+- **窗口函数的 PARTITION BY 和 ORDER BY 中的表达式也必须在 GROUP BY 中**（MySQL 8.0+ ONLY_FULL_GROUP_BY 强制要求）
+- **推荐策略：引入中间列**。在 CTE 子查询中用简单表达式（如 `FLOOR(date_id/100)`）同时出现在 SELECT 和 GROUP BY 中，外层 SELECT 再做格式化。不要硬把复杂表达式塞进 GROUP BY
+- 不要在 SELECT/WINDOW 中用复杂表达式、在 GROUP BY 中用简单表达式——两者必须一致
+
+### Unknown column
+- 检查字段名拼写、表别名是否正确
+- 用 `get_table_schema` 确认字段名是否存在
+
+### Column ambiguous
+- 为歧义字段添加表前缀（如 `f.id` 而非 `id`）
+
+### syntax error
+- 检查关键字拼写、括号配对、逗号位置、引号配对
+- MySQL 保留字（order/group/key/status/rank 等）需用反引号包裹
+
+### 输出格式
+```sql
+<修复后的完整 SQL>
+```"""
+
+
 def get_system_prompt() -> str:
     """获取格式化的 System Prompt（注入当前日期）"""
     return NL2SQL_SYSTEM_PROMPT.format(
@@ -343,5 +380,6 @@ __all__ = [
     "COLUMN_RECALLER_PROMPT",
     "METRIC_RECALLER_PROMPT",
     "SQL_GENERATOR_PROMPT",
+    "FIX_SQL_PROMPT",
     "get_system_prompt",
 ]

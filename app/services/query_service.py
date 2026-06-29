@@ -17,6 +17,7 @@ import json
 import time
 from typing import AsyncGenerator, Dict, Optional
 
+from app.core.context import set_progress_queue
 from app.core.log import logger  # 使用已配置 patch + handler 的 logger，而非裸 loguru
 from app.deep_agent.agent import create_nl2sql_agent
 from app.deep_agent.config import DeepAgentConfig
@@ -145,25 +146,70 @@ class QueryService:
             yield _sse_data({"error": f"Agent 创建失败: {e}"})
             return
 
-        try:
-            async for event in agent.astream_events(
-                input={"messages": [{"role": "user", "content": user_query}]},
-                config={"recursion_limit": self._config.recursion_limit},
-                version="v2",
-            ):
-                sse_line = self._map_event(event)
-                if sse_line:
-                    yield sse_line
-                # execute_sql 结果已推送，立即结束 SSE 流，跳过 LLM 二次分析
-                if self._sql_executed:
-                    break
+        # 创建进度队列并注入 ContextVar（供工具内部推送进度消息）
+        progress_queue: asyncio.Queue = asyncio.Queue()
+        set_progress_queue(progress_queue)
 
+        # 统一输出队列（agent 事件 + 工具进度消息 合并）
+        output: asyncio.Queue = asyncio.Queue()
+
+        async def produce_agent_events():
+            """运行 Agent，将 _map_event 输出推入统一队列。"""
+            try:
+                async for event in agent.astream_events(
+                    input={"messages": [{"role": "user", "content": user_query}]},
+                    config={"recursion_limit": self._config.recursion_limit},
+                    version="v2",
+                ):
+                    sse_line = self._map_event(event)
+                    if sse_line:
+                        await output.put(sse_line)
+                    if self._sql_executed:
+                        break
+            except asyncio.CancelledError:
+                logger.warning("Agent event producer cancelled")
+            except Exception:
+                logger.exception("Agent event producer failed")
+            finally:
+                await output.put(None)  # Sentinel
+
+        async def produce_progress():
+            """消费进度队列，将工具内部进度推入统一队列。"""
+            try:
+                while True:
+                    msg = await progress_queue.get()
+                    if msg is None:
+                        break
+                    await output.put(_sse_data({"stage": msg}))
+            except asyncio.CancelledError:
+                logger.warning("Progress producer cancelled")
+            except Exception:
+                logger.exception("Progress producer failed")
+            finally:
+                await output.put(None)  # Sentinel
+
+        agent_task = asyncio.create_task(produce_agent_events())
+        progress_task = asyncio.create_task(produce_progress())
+
+        sentinels = 0
+        try:
+            while sentinels < 2:
+                item = await output.get()
+                if item is None:
+                    sentinels += 1
+                else:
+                    yield item
         except asyncio.CancelledError:
             logger.warning("Query cancelled by client")
             yield _sse_data({"error": "查询已取消"})
         except Exception as e:
             logger.exception("Query execution failed")
             yield _sse_data({"error": f"查询执行失败: {e}"})
+        finally:
+            # 确保进度队列消费者退出
+            await progress_queue.put(None)
+            # 等待两个 producer 任务完成
+            await asyncio.gather(agent_task, progress_task, return_exceptions=True)
 
     # -------- 事件映射 --------
 
