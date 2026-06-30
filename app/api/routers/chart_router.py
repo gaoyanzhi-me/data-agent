@@ -6,9 +6,10 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 
 from app.api.schemas.chart_schema import ChartRequest, ChartResponse
+from app.api.schemas.result_schema import Result
 from app.services.chart_service import ChartAnalysisError, ChartService
 
 chart_router = APIRouter(
@@ -19,7 +20,7 @@ chart_router = APIRouter(
 _chart_service = ChartService()
 
 
-@chart_router.post("/analyze", response_model=ChartResponse)
+@chart_router.post("/analyze")
 async def analyze_chart(body: ChartRequest):
     """图表分析接口。
 
@@ -30,14 +31,15 @@ async def analyze_chart(body: ChartRequest):
         {"task_id": "task_d4e5f6"}
 
     响应（可图表化时）：
-        {"analyzable": true, "charts": {"bar": {...}, "pie": {...}}}
+        {"code":200,"status":"success","message":"","data":{"analyzable":true,"charts":{...}}}
 
     响应（不可图表化时）：
-        {"analyzable": false, "reason": "...", "charts": {}}
+        {"code":200,"status":"success","message":"","data":{"analyzable":false,"reason":"...","charts":{}}}
     """
     try:
-        return await _chart_service.analyze(body.task_id)
+        chart_data = await _chart_service.analyze(body.task_id)
+        return Result(code=200, status="success", message="", data=chart_data).model_dump()
     except ChartAnalysisError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        return Result(code=500, status="error", message=str(e), data=None).model_dump()
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"图表分析失败: {e}")
+        return Result(code=500, status="error", message=f"图表分析失败: {e}", data=None).model_dump()

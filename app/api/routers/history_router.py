@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query as QueryParam
+import math
+
+from fastapi import APIRouter, Query as QueryParam
 from sqlalchemy import select
 
 from app.api.schemas.history_schema import (
@@ -17,6 +19,7 @@ from app.api.schemas.history_schema import (
     SessionListItem,
     TaskDetailItem,
 )
+from app.api.schemas.result_schema import PageResult, Result
 from app.clients.mysql_client_manager import mysql_client_manager_meta
 from app.core.log import logger
 from app.models.mysql.chat_session_mysql import ChatSessionModel
@@ -32,7 +35,7 @@ history_router = APIRouter(
 # 1. 侧边栏会话历史列表（分页）
 # ============================================================
 
-@history_router.get("/sessions_page", response_model=SessionListResponse)
+@history_router.get("/sessions_page")
 async def list_sessions(
         page: int = QueryParam(1, ge=1, description="页码，从 1 开始"),
         page_size: int = QueryParam(20, ge=1, le=100, description="每页数量，最大 100"),
@@ -45,30 +48,32 @@ async def list_sessions(
     参数：
         page: 页码（从 1 开始）
         page_size: 每页数量（1-100，默认 20）
-
-    返回：
-        {"sessions": [...], "page": 1, "page_size": 20, "total": 15}
     """
     async with mysql_client_manager_meta.session_factory() as meta_session:
         chat_repo = ChatMysqlRepository(meta_session)
         session_list, total = await chat_repo.list_sessions(page, page_size)
 
-    return SessionListResponse(
-        sessions=[SessionListItem(**s) for s in session_list],
-        page=page,
-        page_size=page_size,
-        total=total,
-    )
+    items = [SessionListItem(**s).model_dump() for s in session_list]
+
+    return Result(
+        code=200,
+        status="success",
+        message="",
+        data=PageResult(
+            total=total,
+            page=page,
+            page_size=page_size,
+            total_pages=math.ceil(total / page_size) if total > 0 else 1,
+            items=items,
+        ).model_dump(),
+    ).model_dump()
 
 
 # ============================================================
 # 2. 会话详情（task 列表）
 # ============================================================
 
-@history_router.get(
-    "/session_info/{session_id}",
-    response_model=SessionDetailResponse,
-)
+@history_router.get("/session_info/{session_id}")
 async def get_session_detail(session_id: str):
     """根据 session_id 获取会话详情。
 
@@ -77,9 +82,6 @@ async def get_session_detail(session_id: str):
 
     参数：
         session_id: 会话标识符（前端管理的 session_id）
-
-    返回：
-        {"session_id": "...", "title": "...", "create_time": ..., "tasks": [...]}
     """
     async with mysql_client_manager_meta.session_factory() as meta_session:
         chat_repo = ChatMysqlRepository(meta_session)
@@ -87,7 +89,7 @@ async def get_session_detail(session_id: str):
         # 先验证 session 是否存在
         exists = await chat_repo.session_exists(session_id)
         if not exists:
-            raise HTTPException(status_code=404, detail="会话不存在")
+            return Result(code=500, status="error", message="会话不存在", data=None).model_dump()
 
         # 获取 session 基本信息
         session_result = await meta_session.execute(
@@ -100,22 +102,20 @@ async def get_session_detail(session_id: str):
         # 获取 task 列表
         tasks = await chat_repo.get_tasks_by_session(session_id)
 
-    return SessionDetailResponse(
+    detail = SessionDetailResponse(
         session_id=session_row.session_id,
         title=session_row.title,
         create_time=session_row.create_time,
         tasks=[TaskDetailItem(**t) for t in tasks],
     )
+    return Result(code=200, status="success", message="", data=detail.model_dump()).model_dump()
 
 
 # ============================================================
 # 3. 删除单轮对话
 # ============================================================
 
-@history_router.delete(
-    "/delete_task/{task_id}",
-    response_model=DeleteTaskResponse,
-)
+@history_router.delete("/delete_task/{task_id}")
 async def delete_task(task_id: str):
     """删除单轮对话。
 
@@ -126,9 +126,6 @@ async def delete_task(task_id: str):
 
     参数：
         task_id: 任务 ID
-
-    返回：
-        {"status": "deleted", "deleted_count": 2, "session_cleaned": false}
     """
     async with mysql_client_manager_meta.session_factory() as meta_session:
         async with meta_session.begin():
@@ -140,21 +137,19 @@ async def delete_task(task_id: str):
         task_id, deleted_count, session_cleaned,
     )
 
-    return DeleteTaskResponse(
+    resp_data = DeleteTaskResponse(
         status="deleted",
         deleted_count=deleted_count,
         session_cleaned=session_cleaned,
     )
+    return Result(code=200, status="success", message="", data=resp_data.model_dump()).model_dump()
 
 
 # ============================================================
 # 4. 删除整个会话
 # ============================================================
 
-@history_router.delete(
-    "/delete_session/{session_id}",
-    response_model=DeleteSessionResponse,
-)
+@history_router.delete("/delete_session/{session_id}")
 async def delete_session(session_id: str):
     """删除整个会话历史。
 
@@ -163,9 +158,6 @@ async def delete_session(session_id: str):
 
     参数：
         session_id: 会话标识符
-
-    返回：
-        {"status": "deleted", "deleted_message_count": 6}
     """
     async with mysql_client_manager_meta.session_factory() as meta_session:
         async with meta_session.begin():
@@ -177,7 +169,8 @@ async def delete_session(session_id: str):
         session_id, deleted_msg_count, existed,
     )
 
-    return DeleteSessionResponse(
+    resp_data = DeleteSessionResponse(
         status="deleted",
         deleted_message_count=deleted_msg_count,
     )
+    return Result(code=200, status="success", message="", data=resp_data.model_dump()).model_dump()

@@ -22,7 +22,10 @@ from fastapi import APIRouter, HTTPException, Query as QueryParam
 from pydantic import BaseModel, Field
 from starlette.responses import StreamingResponse
 
+import math
+
 from app.api.schemas.query_schema import QuerySchema
+from app.api.schemas.result_schema import PageResult, Result
 from app.clients.mysql_client_manager import mysql_client_manager_meta, mysql_client_manager_dw
 from app.core.log import logger
 from app.repositories.mysql.chat_mysql_repository import ChatMysqlRepository
@@ -181,19 +184,19 @@ async def get_page(
         msg = await chat_repo.get_by_task_id(task_id)
 
     if not msg or not msg.sql_text:
-        raise HTTPException(status_code=404, detail="task_id 不存在或 SQL 为空")
+        return Result(code=500, status="error", message="task_id 不存在或 SQL 为空", data=None).model_dump()
 
     # 2. 校验 sql_hash 防篡改
     sql = msg.sql_text
     computed_hash = hashlib.sha256(sql.encode()).hexdigest()
     if computed_hash != msg.sql_hash:
         logger.warning("task_id={} sql_hash 校验失败", task_id)
-        raise HTTPException(status_code=400, detail="SQL 校验失败，可能被篡改")
+        return Result(code=500, status="error", message="SQL 校验失败，可能被篡改", data=None).model_dump()
 
     # 3. 安全检查
     violation = check_non_select_statement(sql)
     if violation:
-        raise HTTPException(status_code=400, detail=f"SQL 安全校验失败：{violation.message}")
+        return Result(code=500, status="error", message=f"SQL 安全校验失败：{violation.message}", data=None).model_dump()
 
     # 4. 重新执行 COUNT(*) 获取最新 total
     if mysql_client_manager_dw.session_factory is None:
@@ -216,19 +219,36 @@ async def get_page(
 
         # 6. 超出范围返回空
         if (page - 1) * page_size >= fresh_total:
-            return {"data": [], "page": page, "page_size": page_size, "total": fresh_total}
+            return Result(
+                code=200,
+                status="success",
+                message="",
+                data=PageResult(
+                    total=fresh_total,
+                    page=page,
+                    page_size=page_size,
+                    total_pages=math.ceil(fresh_total / page_size) if fresh_total > 0 else 1,
+                    items=[],
+                ).model_dump(),
+            ).model_dump()
 
         # 7. 构造分页 SQL + 执行
         offset = (page - 1) * page_size
         page_sql = f"SELECT * FROM ({sql}) AS _p LIMIT {page_size} OFFSET {offset}"
         data = await dw_repo.execute_sql(page_sql)
 
-    return {
-        "data": data,
-        "page": page,
-        "page_size": page_size,
-        "total": fresh_total,
-    }
+    return Result(
+        code=200,
+        status="success",
+        message="",
+        data=PageResult(
+            total=fresh_total,
+            page=page,
+            page_size=page_size,
+            total_pages=math.ceil(fresh_total / page_size) if fresh_total > 0 else 1,
+            items=data,
+        ).model_dump(),
+    ).model_dump()
 
 
 # ============================================================
@@ -250,12 +270,16 @@ async def approve_execution(action: ApprovalAction):
         {"approved": false, "reason": "..."} — 拒绝执行
     """
     if action.approved:
-        return {
-            "status": "approved",
-            "message": "SQL 执行已批准，正在继续...",
-        }
+        return Result(
+            code=200,
+            status="success",
+            message="SQL 执行已批准，正在继续...",
+            data={"action": "approved"},
+        ).model_dump()
     else:
-        return {
-            "status": "rejected",
-            "message": f"SQL 执行已取消: {action.reason or '用户拒绝'}",
-        }
+        return Result(
+            code=200,
+            status="success",
+            message=f"SQL 执行已取消: {action.reason or '用户拒绝'}",
+            data={"action": "rejected"},
+        ).model_dump()
