@@ -3,9 +3,12 @@
 import app.core.log  # noqa: F401 — 副作用导入，配置 loguru 全局 format/sink
 
 import uuid
+from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from app.api.routers.chart_router import chart_router
 from app.api.routers.history_router import history_router
@@ -21,10 +24,24 @@ app = FastAPI(
     version="2.0.0",
 )
 
-# 注册路由
+# CORS 中间件 — 允许前端跨域访问
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173"],  # Vite 开发服务器
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# 注册 API 路由
 app.include_router(query_router)
 app.include_router(chart_router)
 app.include_router(history_router)
+
+# 生产模式：托管前端静态文件
+web_dist = Path(__file__).parent / "web" / "dist"
+if web_dist.exists():
+    app.mount("/", StaticFiles(directory=str(web_dist), html=True), name="static")
 
 
 # 请求ID中间件

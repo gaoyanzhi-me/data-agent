@@ -25,7 +25,7 @@ from app.models.mysql.chat_session_mysql import ChatSessionModel
 from app.repositories.mysql.chat_mysql_repository import ChatMysqlRepository
 
 history_router = APIRouter(
-    prefix="/history",
+    prefix="/api/history",
     tags=["历史对话"]
 )
 

@@ -13,7 +13,7 @@ from app.api.schemas.result_schema import Result
 from app.services.chart_service import ChartAnalysisError, ChartService
 
 chart_router = APIRouter(
-    prefix="/chart",
+    prefix="/api/chart",
     tags=["图表分析"]
 )
 

@@ -33,7 +33,7 @@ from app.services.query_service import get_query_service
 from skills.nl2sql.scripts.sql_rules import check_non_select_statement
 
 query_router = APIRouter(
-    prefix="/talk",
+    prefix="/api/talk",
     tags=["对话信息"]
 )
 
