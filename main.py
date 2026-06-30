@@ -27,7 +27,7 @@ app = FastAPI(
 # CORS 中间件 — 允许前端跨域访问
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],  # Vite 开发服务器
+    allow_origins=["*"],  # Vite 开发服务器
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
