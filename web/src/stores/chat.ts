@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import type { SessionListItem, SessionDetail, QuerySSEResult } from '@/types/api'
+import type { SessionListItem, SessionDetail, QuerySSEResult, PageResult } from '@/types/api'
 import { getSessionList, getSessionDetail, deleteTask, deleteSession } from '@/api/history'
 
 export const useChatStore = defineStore('chat', () => {
@@ -9,12 +9,31 @@ export const useChatStore = defineStore('chat', () => {
   const sessionsTotal = ref(0)
   const sessionsLoading = ref(false)
 
+  const sessionsPage = ref(1)
+  const sessionsHasMore = ref(true)
+
   async function fetchSessions(page = 1, pageSize = 20) {
     sessionsLoading.value = true
     try {
       const res = await getSessionList(page, pageSize)
       sessions.value = res.data.items
       sessionsTotal.value = res.data.total
+      sessionsPage.value = page
+      sessionsHasMore.value = page < res.data.total_pages
+    } finally {
+      sessionsLoading.value = false
+    }
+  }
+
+  async function fetchMoreSessions(pageSize = 20) {
+    const nextPage = sessionsPage.value + 1
+    sessionsLoading.value = true
+    try {
+      const res = await getSessionList(nextPage, pageSize)
+      sessions.value.push(...res.data.items)
+      sessionsTotal.value = res.data.total
+      sessionsPage.value = nextPage
+      sessionsHasMore.value = nextPage < res.data.total_pages
     } finally {
       sessionsLoading.value = false
     }
@@ -39,6 +58,12 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   // ---- 操作 ----
+  function clearCurrentSession() {
+    currentSessionId.value = ''
+    currentSession.value = null
+    lastQueryResult.value = null
+  }
+
   async function removeTask(taskId: string) {
     await deleteTask(taskId)
   }
@@ -46,23 +71,27 @@ export const useChatStore = defineStore('chat', () => {
   async function removeSession(sessionId: string) {
     await deleteSession(sessionId)
     if (currentSessionId.value === sessionId) {
-      currentSessionId.value = ''
-      currentSession.value = null
+      clearCurrentSession()
     }
-    await fetchSessions()
+    // 从本地 sessions 中移除
+    sessions.value = sessions.value.filter((s) => s.session_id !== sessionId)
   }
 
   return {
     sessions,
     sessionsTotal,
     sessionsLoading,
+    sessionsPage,
+    sessionsHasMore,
     currentSessionId,
     currentSession,
     lastQueryResult,
     queryLoading,
     fetchSessions,
+    fetchMoreSessions,
     fetchSessionDetail,
     setQueryResult,
+    clearCurrentSession,
     removeTask,
     removeSession,
   }

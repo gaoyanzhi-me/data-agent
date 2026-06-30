@@ -1,145 +1,111 @@
 <template>
-  <div class="chat-view">
-    <header class="chat-header">
-      <h3>对话查询</h3>
-      <div class="header-actions">
-        <el-button :icon="Plus" @click="newChat">新对话</el-button>
-      </div>
-    </header>
+  <div class="chat-page">
+    <!-- 左侧会话列表 -->
+    <aside class="chat-sidebar">
+      <SessionList
+        :sessions="store.sessions"
+        :current-id="store.currentSessionId"
+        :loading="store.sessionsLoading"
+        :has-more="store.sessionsHasMore"
+        :loading-more="store.sessionsLoading"
+        @select="handleSelectSession"
+        @delete="handleDeleteSession"
+        @new-chat="handleNewChat"
+        @load-more="handleLoadMore"
+      />
+    </aside>
 
-    <div class="chat-messages" ref="messagesRef">
-      <div v-if="isEmpty" class="empty-state">
-        <el-empty description="输入自然语言问题，AI 将自动转换为 SQL 并查询数据" />
-        <div class="example-queries">
-          <p class="example-title">试试这些：</p>
-          <el-tag
-            v-for="q in exampleQueries"
-            :key="q"
-            class="example-tag"
-            @click="queryText = q; sendQuery()"
-          >
-            {{ q }}
-          </el-tag>
+    <!-- 右侧对话区 -->
+    <div class="chat-main">
+      <!-- 顶部栏 -->
+      <header class="chat-topbar">
+        <div class="chat-topbar__left">
+          <span class="chat-topbar__title">
+            {{ store.currentSession?.title || '新对话' }}
+          </span>
         </div>
-      </div>
-
-      <div
-        v-for="(msg, idx) in messages"
-        :key="idx"
-        :class="['message-item', msg.role]"
-      >
-        <div class="message-avatar">
-          {{ msg.role === 'user' ? '👤' : '🤖' }}
+        <div class="chat-topbar__right">
+          <el-dropdown trigger="click">
+            <span class="user-badge">
+              {{ authStore.username || '用户' }}
+              <el-icon><ArrowDown /></el-icon>
+            </span>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item @click="handleLogout">
+                  <el-icon><SwitchButton /></el-icon>
+                  退出登录
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
         </div>
-        <div class="message-content">
-          <div class="message-role">{{ msg.role === 'user' ? '你' : 'Data Agent' }}</div>
+      </header>
 
-          <div v-if="msg.role === 'user'" class="message-text">{{ msg.content }}</div>
-
-          <div v-else class="ai-message">
-            <div v-if="msg.stage" class="stage-indicator">
-              <el-icon class="is-loading" v-if="msg.isStreaming"><Loading /></el-icon>
-              <el-icon v-else><CircleCheck /></el-icon>
-              {{ msg.stage }}
-            </div>
-            <div v-if="msg.reasoning" class="reasoning-text">{{ msg.reasoning }}</div>
-            <div v-if="hasResult(msg)" class="result-table-wrap">
-              <el-table
-                :data="msg.resultData"
-                border stripe size="small"
-                max-height="400"
-                style="width: 100%"
-              >
-                <el-table-column
-                  v-for="col in msg.resultColumns"
-                  :key="col"
-                  :prop="col"
-                  :label="col"
-                  :min-width="120"
-                  show-overflow-tooltip
-                />
-              </el-table>
-              <div v-if="msg.pageInfo" class="table-pagination">
-                <span class="total-info">
-                  共 {{ msg.pageInfo.total }} 条，第 {{ msg.pageInfo.page }}/{{ msg.pageInfo.total_pages }} 页
-                </span>
-                <el-pagination
-                  small background
-                  layout="prev, pager, next"
-                  :total="msg.pageInfo.total"
-                  :page-size="msg.pageInfo.page_size"
-                  :current-page="msg.pageInfo.page"
-                  @current-change="(p: number) => handlePageChange(msg, p)"
-                />
-              </div>
-            </div>
-            <el-alert
-              v-if="msg.error"
-              :title="msg.error"
-              type="error"
-              show-icon
-              :closable="false"
-            />
+      <!-- 消息列表 -->
+      <div class="chat-messages" ref="messagesRef">
+        <!-- 空状态 -->
+        <div v-if="messages.length === 0" class="chat-empty">
+          <div class="chat-empty__logo">⚡</div>
+          <h2>Data Agent</h2>
+          <p class="chat-empty__desc">输入自然语言问题，AI 将自动转换为 SQL 并查询数据</p>
+          <div class="chat-empty__examples">
+            <span class="example-label">试试这些：</span>
+            <el-tag
+              v-for="q in exampleQueries"
+              :key="q"
+              class="example-tag"
+              @click="queryText = q; handleSend(q)"
+            >
+              {{ q }}
+            </el-tag>
           </div>
         </div>
-      </div>
-    </div>
 
-    <div class="chat-input-area">
-      <el-input
+        <!-- 消息列表 -->
+        <ChatMessage
+          v-for="(msg, idx) in messages"
+          :key="idx"
+          :message="msg"
+          @page-change="(p) => handlePageChange(msg, p)"
+        />
+      </div>
+
+      <!-- 底部输入区 -->
+      <ChatInput
         v-model="queryText"
-        type="textarea"
-        :rows="2"
-        placeholder="输入自然语言查询，例如：上月华东区 GMV 是多少？"
         :disabled="isStreaming"
-        @keydown.enter.exact.prevent="sendQuery"
+        :show-chart-btn="!!lastTaskId"
+        @send="handleSend"
+        @chart="openChartPage"
       />
-      <el-button
-        type="primary"
-        :icon="Promotion"
-        :loading="isStreaming"
-        :disabled="!queryText.trim()"
-        @click="sendQuery"
-      >
-        发送
-      </el-button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, nextTick, watch } from 'vue'
-import { Promotion, Plus, Loading, CircleCheck } from '@element-plus/icons-vue'
+import { ref, computed, nextTick, watch, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
+import { ArrowDown, SwitchButton } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
+import { useAuthStore } from '@/stores/auth'
 import { useChatStore } from '@/stores/chat'
-import type { QuerySSEResult } from '@/types/api'
 import { queryPage } from '@/api/query'
+import SessionList from '@/components/SessionList.vue'
+import ChatMessage from '@/components/ChatMessage.vue'
+import type { ChatMessageData } from '@/components/ChatMessage.vue'
+import ChatInput from '@/components/ChatInput.vue'
+import type { QuerySSEResult, TaskDetailItem } from '@/types/api'
 
-interface ChatMessage {
-  role: 'user' | 'assistant'
-  content: string
-  stage?: string
-  reasoning?: string
-  resultData?: any[]
-  resultColumns?: string[]
-  pageInfo?: {
-    total: number
-    page: number
-    page_size: number
-    total_pages: number
-  }
-  error?: string
-  taskId?: string
-  isStreaming?: boolean
-}
-
+const authStore = useAuthStore()
 const store = useChatStore()
+const router = useRouter()
+
 const queryText = ref('')
 const isStreaming = ref(false)
-const messages = ref<ChatMessage[]>([])
+const messages = ref<ChatMessageData[]>([])
 const messagesRef = ref<HTMLElement>()
-
-const isEmpty = computed(() => messages.value.length === 0)
+const lastTaskId = ref('')
 
 const exampleQueries = [
   '上月华东区 GMV 是多少',
@@ -147,15 +113,89 @@ const exampleQueries = [
   '本月新增客户数',
 ]
 
-function hasResult(msg: ChatMessage): boolean {
-  return !!(msg.resultData && msg.resultData.length > 0)
+onMounted(() => {
+  store.fetchSessions()
+})
+
+// ---- 会话操作 ----
+
+function handleNewChat() {
+  messages.value = []
+  lastTaskId.value = ''
+  store.clearCurrentSession()
 }
 
-function newChat() {
-  messages.value = []
-  store.currentSessionId = ''
-  store.lastQueryResult = null
+async function handleSelectSession(sessionId: string) {
+  try {
+    await store.fetchSessionDetail(sessionId)
+    // 将 tasks 转换为 ChatMessage 列表
+    if (store.currentSession) {
+      messages.value = store.currentSession.tasks.map((t: TaskDetailItem) => ({
+        role: t.role as 'user' | 'assistant',
+        content: t.query_text || '',
+        error: t.error || undefined,
+        taskId: t.task_id,
+      }))
+      // 获取最后一个 assistant 消息的 taskId
+      const lastAssistant = store.currentSession.tasks
+        .filter((t: TaskDetailItem) => t.role === 'assistant' && t.task_id)
+        .pop()
+      if (lastAssistant) {
+        lastTaskId.value = lastAssistant.task_id
+        // 加载该 task 的数据
+        await loadTaskData(lastAssistant.task_id)
+      }
+    }
+  } catch (err: any) {
+    ElMessage.error('加载会话失败: ' + (err.message || '未知错误'))
+  }
 }
+
+async function loadTaskData(taskId: string) {
+  try {
+    const res = await queryPage(taskId, 1, 20)
+    const pageData = res.data
+    // 更新最后一条 AI 消息的数据
+    const lastAi = [...messages.value].reverse().find((m) => m.role === 'assistant')
+    if (lastAi) {
+      lastAi.resultData = pageData.items
+      if (pageData.items.length > 0) {
+        lastAi.resultColumns = Object.keys(pageData.items[0])
+      }
+      lastAi.pageInfo = {
+        total: pageData.total,
+        page: pageData.page,
+        page_size: pageData.page_size,
+        total_pages: pageData.total_pages,
+      }
+    }
+  } catch {
+    // 静默失败，数据可能已过期
+  }
+}
+
+async function handleDeleteSession(sessionId: string) {
+  try {
+    await store.removeSession(sessionId)
+    ElMessage.success('会话已删除')
+    if (store.currentSessionId === sessionId) {
+      handleNewChat()
+    }
+  } catch (err: any) {
+    ElMessage.error('删除失败: ' + (err.message || '未知错误'))
+  }
+}
+
+function handleLoadMore() {
+  store.fetchMoreSessions()
+}
+
+function handleLogout() {
+  authStore.logout()
+  router.push('/login')
+}
+
+// ---- 查询消息 ----
 
 function scrollToBottom() {
   nextTick(() => {
@@ -165,14 +205,13 @@ function scrollToBottom() {
   })
 }
 
-async function sendQuery() {
-  const text = queryText.value.trim()
-  if (!text || isStreaming.value) return
+async function handleSend(text: string) {
+  if (!text.trim() || isStreaming.value) return
 
   messages.value.push({ role: 'user', content: text })
   queryText.value = ''
 
-  const aiMsg: ChatMessage = {
+  const aiMsg: ChatMessageData = {
     role: 'assistant',
     content: '',
     isStreaming: true,
@@ -228,11 +267,14 @@ async function sendQuery() {
             store.setQueryResult(result)
             if (result.session_id && !store.currentSessionId) {
               store.currentSessionId = result.session_id
+              // 新会话：刷新会话列表
+              store.fetchSessions()
             }
             aiMsg.stage = undefined
             aiMsg.isStreaming = false
             aiMsg.resultData = result.result_json
             aiMsg.taskId = result.task_id
+            lastTaskId.value = result.task_id
             if (aiMsg.resultData && aiMsg.resultData.length > 0) {
               aiMsg.resultColumns = Object.keys(aiMsg.resultData[0])
             }
@@ -263,7 +305,7 @@ async function sendQuery() {
   }
 }
 
-async function handlePageChange(msg: ChatMessage, page: number) {
+async function handlePageChange(msg: ChatMessageData, page: number) {
   if (!msg.taskId) return
   try {
     const res = await queryPage(msg.taskId, page, 20)
@@ -283,168 +325,146 @@ async function handlePageChange(msg: ChatMessage, page: number) {
   }
 }
 
+function openChartPage() {
+  if (lastTaskId.value) {
+    window.open(`/chart/${lastTaskId.value}`, '_blank')
+  }
+}
+
 watch(() => messages.value.length, scrollToBottom)
 </script>
 
 <style scoped>
-.chat-view {
+.chat-page {
+  display: flex;
   height: 100vh;
+  overflow: hidden;
+}
+
+/* 左侧边栏 */
+.chat-sidebar {
+  width: 280px;
+  flex-shrink: 0;
+  border-right: 1px solid #e5e5ea;
+  overflow: hidden;
+}
+
+/* 右侧主区域 */
+.chat-main {
+  flex: 1;
   display: flex;
   flex-direction: column;
+  min-width: 0;
   background: #fff;
 }
 
-.chat-header {
+/* 顶部栏 */
+.chat-topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 24px;
-  border-bottom: 1px solid #ebeef5;
+  height: 56px;
+  padding: 0 24px;
+  border-bottom: 1px solid #e5e5ea;
   background: #fff;
-}
-
-.chat-header h3 {
-  font-size: 16px;
-  font-weight: 600;
-  color: #303133;
-}
-
-.chat-messages {
-  flex: 1;
-  overflow-y: auto;
-  padding: 24px;
-}
-
-.empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-height: 400px;
-}
-
-.example-queries {
-  margin-top: 24px;
-  text-align: center;
-}
-
-.example-title {
-  color: #909399;
-  font-size: 13px;
-  margin-bottom: 12px;
-}
-
-.example-tag {
-  margin: 4px 6px;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.example-tag:hover {
-  transform: translateY(-1px);
-}
-
-.message-item {
-  display: flex;
-  gap: 12px;
-  margin-bottom: 24px;
-}
-
-.message-item.user {
-  flex-direction: row-reverse;
-}
-
-.message-avatar {
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 20px;
-  background: #f0f2f5;
   flex-shrink: 0;
 }
 
-.message-item.user .message-avatar {
-  background: #e6f7ff;
-}
-
-.message-content {
-  max-width: 75%;
-}
-
-.message-role {
-  font-size: 12px;
-  color: #909399;
-  margin-bottom: 4px;
-}
-
-.message-item.user .message-role {
-  text-align: right;
-}
-
-.message-text {
-  background: #f0f2f5;
-  padding: 10px 16px;
-  border-radius: 12px;
-  font-size: 14px;
-  line-height: 1.6;
-  color: #303133;
-  word-break: break-word;
-}
-
-.ai-message {
-  font-size: 14px;
-}
-
-.stage-indicator {
+.chat-topbar__left {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 0;
-  color: #409eff;
-  font-weight: 500;
+  gap: 12px;
 }
 
-.reasoning-text {
-  color: #606266;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-word;
-  margin: 8px 0;
-}
-
-.result-table-wrap {
-  margin-top: 12px;
-  border-radius: 8px;
+.chat-topbar__title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #1a1a1a;
+  max-width: 400px;
   overflow: hidden;
-  border: 1px solid #ebeef5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.table-pagination {
+.chat-topbar__right {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 12px 16px;
-  background: #fafafa;
 }
 
-.total-info {
+.user-badge {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  font-size: 14px;
+  color: #606266;
+  padding: 6px 12px;
+  border-radius: 6px;
+  transition: background 0.15s;
+}
+
+.user-badge:hover {
+  background: #f0f2f5;
+}
+
+/* 消息列表 */
+.chat-messages {
+  flex: 1;
+  overflow-y: auto;
+  background: #fff;
+}
+
+/* 空状态 */
+.chat-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 40px;
+  text-align: center;
+}
+
+.chat-empty__logo {
+  font-size: 56px;
+  margin-bottom: 16px;
+}
+
+.chat-empty h2 {
+  font-size: 24px;
+  color: #1a1a1a;
+  margin: 0 0 8px;
+}
+
+.chat-empty__desc {
+  color: #909399;
+  font-size: 14px;
+  margin: 0 0 28px;
+}
+
+.chat-empty__examples {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  align-items: center;
+}
+
+.example-label {
   font-size: 13px;
   color: #909399;
+  margin-right: 4px;
 }
 
-.chat-input-area {
-  display: flex;
-  gap: 12px;
-  padding: 16px 24px;
-  border-top: 1px solid #ebeef5;
-  background: #fff;
-  align-items: flex-end;
+.example-tag {
+  cursor: pointer;
+  transition: all 0.2s;
+  font-size: 13px;
 }
 
-.chat-input-area .el-textarea {
-  flex: 1;
+.example-tag:hover {
+  background: #409eff;
+  color: #fff;
+  border-color: #409eff;
 }
 </style>
