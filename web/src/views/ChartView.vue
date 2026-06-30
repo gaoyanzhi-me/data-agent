@@ -9,7 +9,7 @@
           📊 图表分析 — "{{ pageTitle }}"
         </span>
       </div>
-      <span class="chart-header__logo">⚡ Data Agent</span>
+      <span class="chart-header__logo">⚡ 智慧数仓</span>
     </header>
 
     <!-- 内容区域 -->

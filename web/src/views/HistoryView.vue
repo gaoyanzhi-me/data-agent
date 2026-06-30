@@ -19,7 +19,11 @@
           </template>
         </el-table-column>
         <el-table-column prop="message_count" label="对话轮数" width="100" align="center" />
-        <el-table-column prop="create_time" label="创建时间" width="180" />
+        <el-table-column label="创建时间" width="200">
+          <template #default="{ row }">
+            {{ formatTimestamp(row.create_time) }}
+          </template>
+        </el-table-column>
         <el-table-column label="操作" width="200" align="center">
           <template #default="{ row }">
             <el-button size="small" type="primary" link @click.stop="goToSession(row)">
@@ -61,6 +65,12 @@ import { useChatStore } from '@/stores/chat'
 
 const store = useChatStore()
 const router = useRouter()
+
+function formatTimestamp(ts: number): string {
+  const date = new Date(ts * 1000)
+  const pad = (n: number) => n.toString().padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
 
 onMounted(() => {
   store.fetchSessions()

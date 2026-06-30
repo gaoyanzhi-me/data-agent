@@ -5,7 +5,7 @@
       <h3>{{ store.currentSession?.title || '会话详情' }}</h3>
       <div class="header-meta">
         <span>会话 ID: {{ sessionId }}</span>
-        <span>创建时间: {{ store.currentSession?.create_time }}</span>
+        <span>创建时间: {{ formatTimestamp(store.currentSession?.create_time ?? 0) }}</span>
       </div>
     </header>
 
@@ -22,14 +22,14 @@
         <!-- user 消息 -->
         <div class="task-user">
           <span class="task-role">👤 用户</span>
-          <span class="task-time">{{ task.create_time }}</span>
+          <span class="task-time">{{ formatTimestamp(task.create_time) }}</span>
           <div class="task-text">{{ task.query_text }}</div>
         </div>
 
         <!-- assistant 消息 -->
         <div class="task-assistant">
           <div class="task-assistant-header">
-            <span class="task-role">🤖 Data Agent</span>
+            <span class="task-role">🤖 智慧数仓</span>
             <el-tag v-if="task.error" type="danger" size="small">错误</el-tag>
             <el-tag v-else-if="task.row_count !== null" type="success" size="small">
               {{ task.row_count }} 条结果
@@ -108,6 +108,12 @@ const route = useRoute()
 const router = useRouter()
 const sessionId = route.params.sessionId as string
 const loading = ref(true)
+
+function formatTimestamp(ts: number): string {
+  const date = new Date(ts * 1000)
+  const pad = (n: number) => n.toString().padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
 
 // 任务数据缓存
 const taskData = reactive<Record<string, any[]>>({})

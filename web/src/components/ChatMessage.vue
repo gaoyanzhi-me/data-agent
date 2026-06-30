@@ -1,74 +1,102 @@
 <template>
   <div :class="['chat-message', `chat-message--${message.role}`]">
-    <div class="chat-message__avatar">
-      {{ message.role === 'user' ? '👤' : '🤖' }}
-    </div>
-    <div class="chat-message__body">
-      <div class="chat-message__role">
-        {{ message.role === 'user' ? '你' : 'Data Agent' }}
-      </div>
-
-      <!-- 用户消息 -->
-      <div v-if="message.role === 'user'" class="chat-message__text">
-        {{ message.content }}
-      </div>
-
-      <!-- AI 消息 -->
-      <div v-else class="chat-message__ai">
-        <!-- 阶段指示器 -->
-        <div v-if="message.stage" class="stage-indicator">
-          <el-icon v-if="message.isStreaming" class="is-loading"><Loading /></el-icon>
-          <el-icon v-else><CircleCheck /></el-icon>
-          <span>{{ message.stage }}</span>
-        </div>
-
-        <!-- 推理文本（可折叠） -->
-        <div v-if="message.reasoning" class="reasoning-wrap">
-          <div
-            :class="['reasoning-content', { collapsed: isReasoningCollapsed && reasoningLength > 200 }]"
-          >
-            {{ message.reasoning }}
+    <!-- 用户消息：右对齐气泡 -->
+    <template v-if="message.role === 'user'">
+      <div class="message-row user-row">
+        <div class="user-bubble">
+          <div class="user-text">{{ message.content }}</div>
+          <div class="user-actions">
+            <button class="action-icon" title="复制" @click.stop="handleCopy">
+              <el-icon><CopyDocument /></el-icon>
+            </button>
+            <button
+              v-if="totalRounds > 1 && message.taskId"
+              class="action-icon delete"
+              title="删除当前对话"
+              @click.stop="handleDelete"
+            >
+              <el-icon><Delete /></el-icon>
+            </button>
           </div>
-          <el-button
-            v-if="reasoningLength > 200"
-            class="reasoning-toggle"
-            text
-            size="small"
-            type="primary"
-            @click="isReasoningCollapsed = !isReasoningCollapsed"
-          >
-            {{ isReasoningCollapsed ? '展开全部' : '收起' }}
-          </el-button>
         </div>
+      </div>
+    </template>
 
-        <!-- 结果表格 -->
-        <div v-if="hasResult" class="result-table-wrap">
-          <ResultTable
-            :data="message.resultData!"
-            :columns="message.resultColumns!"
-            :page-info="message.pageInfo!"
-            :loading="message.isStreaming"
-            @page-change="(p) => $emit('page-change', p)"
+    <!-- AI 消息：左对齐内容 -->
+    <template v-else>
+      <div class="message-row assistant-row">
+        <div class="assistant-avatar">
+          <svg viewBox="0 0 1024 1024" width="22" height="22" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M512 170.667c188.587 0 341.333 152.747 341.333 341.333 0 188.587-152.747 341.333-341.333 341.333S170.667 700.587 170.667 512 323.413 170.667 512 170.667z" fill="#fff"/>
+            <path d="M405.333 405.333h85.334V618.667H405.333V405.333zM533.333 405.333h85.334V618.667h-85.334V405.333z" fill="#4F46E5"/>
+          </svg>
+        </div>
+        <div class="assistant-content">
+          <div class="assistant-name">智慧数仓</div>
+
+          <!-- 阶段指示器 -->
+          <div v-if="message.stage" class="stage-indicator">
+            <span class="stage-dot" :class="{ streaming: message.isStreaming }"></span>
+            <span>{{ message.stage }}</span>
+          </div>
+
+          <!-- 推理过程 -->
+          <div v-if="message.reasoning" class="reasoning-block">
+            <div class="reasoning-header" @click="isReasoningCollapsed = !isReasoningCollapsed">
+              <el-icon><MagicStick /></el-icon>
+              <span>深度思考</span>
+              <el-icon class="reasoning-arrow" :class="{ expanded: !isReasoningCollapsed }"><ArrowDown /></el-icon>
+            </div>
+            <div
+              v-show="!isReasoningCollapsed"
+              class="reasoning-body markdown-body"
+              v-html="renderMarkdown(message.reasoning)"
+            />
+          </div>
+
+          <!-- 结果表格 -->
+          <div v-if="hasResult" class="result-section">
+            <ResultTable
+              :data="message.resultData!"
+              :columns="message.resultColumns!"
+              :page-info="message.pageInfo!"
+              :loading="message.isStreaming"
+              @page-change="(p) => $emit('page-change', p)"
+            />
+          </div>
+
+          <!-- 操作栏：与当前任务关联 -->
+          <div v-if="message.taskId && !message.isStreaming" class="message-actions">
+            <button
+              class="action-chip chart-action"
+              @click="$emit('chart', message.taskId!)"
+            >
+              <el-icon><TrendCharts /></el-icon>
+              图表分析
+            </button>
+          </div>
+
+          <!-- 错误提示 -->
+          <el-alert
+            v-if="message.error"
+            :title="message.error"
+            type="error"
+            show-icon
+            :closable="false"
+            class="error-alert"
           />
         </div>
-
-        <!-- 错误提示 -->
-        <el-alert
-          v-if="message.error"
-          :title="message.error"
-          type="error"
-          show-icon
-          :closable="false"
-        />
       </div>
-    </div>
+    </template>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import { Loading, CircleCheck } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { MagicStick, ArrowDown, TrendCharts, CopyDocument, Delete } from '@element-plus/icons-vue'
 import ResultTable from './ResultTable.vue'
+import { renderMarkdown } from '@/utils/markdown'
 
 export interface ChatMessageData {
   role: 'user' | 'assistant'
@@ -90,110 +118,352 @@ export interface ChatMessageData {
 
 interface Props {
   message: ChatMessageData
+  totalRounds?: number
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), {
+  totalRounds: 1,
+})
 
-defineEmits<{
+const emit = defineEmits<{
   (e: 'page-change', page: number): void
+  (e: 'chart', taskId: string): void
+  (e: 'delete-task', taskId: string): void
 }>()
 
 const isReasoningCollapsed = ref(true)
 
-const reasoningLength = computed(() => props.message.reasoning?.length || 0)
-
 const hasResult = computed(
   () => !!(props.message.resultData && props.message.resultData.length > 0)
 )
+
+function handleCopy() {
+  if (!props.message.content) return
+  navigator.clipboard.writeText(props.message.content).then(() => {
+    ElMessage.success('已复制')
+  }).catch(() => {
+    ElMessage.error('复制失败')
+  })
+}
+
+function handleDelete() {
+  if (!props.message.taskId) return
+  emit('delete-task', props.message.taskId)
+}
 </script>
 
 <style scoped>
 .chat-message {
+  margin-bottom: 24px;
+  animation: fadeIn 0.3s ease;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.message-row {
   display: flex;
-  gap: 12px;
-  padding: 16px 24px;
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 0 20px;
 }
 
-.chat-message--assistant {
+.user-row {
+  justify-content: flex-end;
+}
+
+.assistant-row {
+  gap: 14px;
+}
+
+.user-bubble {
+  max-width: 80%;
+  background: #eef5ff;
+  border: 1px solid #dbeafe;
+  border-radius: 18px;
+  border-bottom-right-radius: 6px;
+  padding: 12px 16px;
+  color: #1e3a8a;
+  font-size: 15px;
+  line-height: 1.6;
+  position: relative;
+}
+
+.user-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.user-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(59, 130, 246, 0.12);
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.user-bubble:hover .user-actions {
+  opacity: 1;
+}
+
+.action-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid #e5e7eb;
   background: #fff;
-  border-bottom: 1px solid #f0f0f0;
-}
-
-.chat-message--user {
-  background: #f9fbff;
-  border-bottom: 1px solid #f0f0f0;
-}
-
-.chat-message__avatar {
-  width: 36px;
-  height: 36px;
+  color: #9ca3af;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 20px;
-  flex-shrink: 0;
-  border-radius: 6px;
-  background: #f0f2f5;
+  cursor: pointer;
+  transition: all 0.2s;
+  font-size: 14px;
 }
 
-.chat-message__body {
+.action-icon:hover {
+  border-color: #c7d2fe;
+  background: #f5f7ff;
+  color: #4f46e5;
+}
+
+.action-icon.delete:hover {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #ef4444;
+}
+
+.assistant-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #6366f1, #4f46e5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.assistant-content {
   flex: 1;
   min-width: 0;
 }
 
-.chat-message__role {
+.assistant-name {
   font-size: 13px;
-  font-weight: 600;
-  color: #1a1a1a;
+  font-weight: 700;
+  color: #111827;
   margin-bottom: 6px;
 }
 
-.chat-message__text {
-  font-size: 15px;
-  color: #1a1a1a;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-/* 阶段指示器 */
 .stage-indicator {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: 13px;
-  color: #409eff;
-  margin-bottom: 8px;
+  color: #4f46e5;
+  font-weight: 500;
+  margin-bottom: 10px;
+  padding: 6px 12px;
+  background: #eef2ff;
+  border-radius: 100px;
 }
 
-/* 推理文本 */
-.reasoning-wrap {
+.stage-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4f46e5;
+}
+
+.stage-dot.streaming {
+  animation: pulse 1.4s infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(1.3); }
+}
+
+.reasoning-block {
   margin-bottom: 12px;
-}
-
-.reasoning-content {
-  font-size: 14px;
-  color: #4a4a4a;
-  line-height: 1.7;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.reasoning-content.collapsed {
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
   overflow: hidden;
 }
 
-.reasoning-toggle {
-  margin-top: 4px;
-  padding: 0;
+.reasoning-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  background: #f9fafb;
+  color: #4b5563;
   font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
 }
 
-/* 结果表格 */
-.result-table-wrap {
-  margin-top: 12px;
+.reasoning-arrow {
+  margin-left: auto;
+  transition: transform 0.2s;
+}
+
+.reasoning-arrow.expanded {
+  transform: rotate(180deg);
+}
+
+.reasoning-body {
+  padding: 12px 14px;
+  background: #fff;
+  font-size: 14px;
+  line-height: 1.7;
+  color: #374151;
+}
+
+.result-section {
+  margin-top: 4px;
+}
+
+.message-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.action-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 100px;
+  border: 1px solid #e5e7eb;
+  background: #fff;
+  color: #4b5563;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s;
+  font-family: inherit;
+}
+
+.action-chip:hover {
+  border-color: #c7d2fe;
+  background: #f5f7ff;
+}
+
+.chart-action {
+  color: #4f46e5;
+}
+
+.chart-action:hover {
+  border-color: #4f46e5;
+  background: #eef2ff;
+}
+
+.error-alert {
+  margin-top: 10px;
+  border-radius: 12px;
+}
+
+@media (max-width: 640px) {
+  .message-row {
+    padding: 0 14px;
+  }
+
+  .user-bubble {
+    max-width: 88%;
+  }
+}
+</style>
+
+<style>
+/* 全局 Markdown 样式 */
+.markdown-body {
+  font-size: 15px;
+  line-height: 1.75;
+  color: #374151;
+}
+
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4 {
+  margin: 18px 0 10px;
+  color: #111827;
+  font-weight: 700;
+}
+
+.markdown-body p {
+  margin: 10px 0;
+}
+
+.markdown-body ul,
+.markdown-body ol {
+  margin: 10px 0;
+  padding-left: 22px;
+}
+
+.markdown-body li {
+  margin: 4px 0;
+}
+
+.markdown-body code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  background: #f3f4f6;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: #ef4444;
+}
+
+.markdown-body pre {
+  background: #1f2937;
+  color: #f3f4f6;
+  padding: 16px;
+  border-radius: 12px;
+  overflow-x: auto;
+  margin: 12px 0;
+}
+
+.markdown-body pre code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.markdown-body blockquote {
+  border-left: 3px solid #e5e7eb;
+  padding-left: 14px;
+  margin: 12px 0;
+  color: #6b7280;
+}
+
+.markdown-body table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 12px 0;
+}
+
+.markdown-body th,
+.markdown-body td {
+  border: 1px solid #e5e7eb;
+  padding: 8px 12px;
+  text-align: left;
+}
+
+.markdown-body th {
+  background: #f9fafb;
+  font-weight: 600;
 }
 </style>

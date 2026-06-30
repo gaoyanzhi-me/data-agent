@@ -20,14 +20,14 @@ export interface SessionListItem {
   session_id: string
   title: string
   message_count: number
-  create_time: string
+  create_time: number  // Unix 时间戳（秒）
 }
 
 /** 会话详情 */
 export interface SessionDetail {
   session_id: string
   title: string
-  create_time: string
+  create_time: number  // Unix 时间戳（秒）
   tasks: TaskDetailItem[]
 }
 
@@ -37,7 +37,7 @@ export interface TaskDetailItem {
   query_text: string
   error: string | null
   row_count: number | null
-  create_time: string
+  create_time: number  // Unix 时间戳（秒）
 }
 
 /** 图表分析 */

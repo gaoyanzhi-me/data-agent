@@ -21,6 +21,7 @@ from app.api.schemas.history_schema import (
 from app.api.schemas.result_schema import PageResult, Result
 from app.clients.mysql_client_manager import mysql_client_manager_meta
 from app.core.log import logger
+from app.models.mysql.chat_message_mysql import ChatMessageModel
 from app.models.mysql.chat_session_mysql import ChatSessionModel
 from app.repositories.mysql.chat_mysql_repository import ChatMysqlRepository
 
@@ -119,8 +120,9 @@ async def get_session_detail(session_id: str):
 async def delete_task(task_id: str):
     """删除单轮对话。
 
-    删除指定 task_id 下的所有消息（user + assistant），
-    若删除后该会话无剩余消息，则同时清理 session 记录。
+    删除指定 task_id 下的所有消息（user + assistant）。
+    若该 task 是会话中的最后一轮对话，则拒绝删除，确保每个会话至少保留一轮对话。
+    删除后若该会话无剩余消息，则同时清理 session 记录。
 
     幂等：task_id 不存在时返回 deleted_count=0，不抛 404。
 
@@ -130,6 +132,26 @@ async def delete_task(task_id: str):
     async with mysql_client_manager_meta.session_factory() as meta_session:
         async with meta_session.begin():
             chat_repo = ChatMysqlRepository(meta_session)
+
+            # 先找到该 task_id 所属会话
+            probe = await meta_session.execute(
+                select(ChatMessageModel.session_id).where(
+                    ChatMessageModel.task_id == task_id
+                ).limit(1)
+            )
+            session_id = probe.scalars().first()
+
+            # 限制：至少保留一轮对话
+            if session_id:
+                user_count = await chat_repo.count_by_session(session_id)
+                if user_count <= 1:
+                    return Result(
+                        code=400,
+                        status="error",
+                        message="至少要保留一轮对话",
+                        data=None,
+                    ).model_dump()
+
             deleted_count, session_cleaned = await chat_repo.delete_by_task_id(task_id)
 
     logger.info(

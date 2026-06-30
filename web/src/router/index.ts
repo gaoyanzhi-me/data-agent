@@ -39,7 +39,7 @@ const router = createRouter({
 // 路由守卫
 router.beforeEach((to, _from, next) => {
   // 设置页面标题
-  document.title = (to.meta.title as string) || 'Data Agent'
+  document.title = (to.meta.title as string) || '智慧数仓'
 
   const token = localStorage.getItem('token')
 
