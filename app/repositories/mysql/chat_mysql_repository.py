@@ -9,7 +9,7 @@ from __future__ import annotations
 import time
 from uuid import uuid4
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.mysql.chat_message_mysql import ChatMessageModel
@@ -130,3 +130,170 @@ class ChatMysqlRepository:
             select(ChatSessionModel.id).where(ChatSessionModel.session_id == session_id)
         )
         return result.scalars().first() is not None
+
+    # ---- 历史对话 API 专用方法 ----
+
+    async def list_sessions(self, page: int, page_size: int) -> tuple[list[dict], int]:
+        """分页列出会话，按 create_time DESC 排序。
+
+        每个会话附带 message_count（user 消息数量）。
+        返回 (session_list, total)。
+        """
+        # 总数
+        total_result = await self.session.execute(
+            select(func.count()).select_from(ChatSessionModel)
+        )
+        total = total_result.scalar()
+
+        # 分页查询：LEFT JOIN chat_message 统计 user 消息数
+        subq = (
+            select(
+                ChatMessageModel.session_id,
+                func.count().label("msg_count"),
+            )
+            .where(ChatMessageModel.role == "user")
+            .group_by(ChatMessageModel.session_id)
+            .subquery()
+        )
+        offset = (page - 1) * page_size
+        result = await self.session.execute(
+            select(
+                ChatSessionModel.session_id,
+                ChatSessionModel.title,
+                ChatSessionModel.create_time,
+                func.coalesce(subq.c.msg_count, 0).label("message_count"),
+            )
+            .outerjoin(subq, ChatSessionModel.session_id == subq.c.session_id)
+            .order_by(ChatSessionModel.create_time.desc())
+            .limit(page_size)
+            .offset(offset)
+        )
+        rows = result.all()
+        sessions = [
+            {
+                "session_id": row.session_id,
+                "title": row.title,
+                "create_time": row.create_time,
+                "message_count": row.message_count,
+            }
+            for row in rows
+        ]
+        return sessions, total
+
+    async def get_tasks_by_session(self, session_id: str) -> list[dict]:
+        """按 session_id 获取所有 task 列表，按 create_time ASC 排序。
+
+        每组 task 包含 user 消息的 query_text 和 assistant 消息的 error/row_count。
+        返回列表中不包含 sql 和 sql_hash 字段。
+        """
+        # 先取所有 user 消息
+        user_result = await self.session.execute(
+            select(ChatMessageModel)
+            .where(
+                ChatMessageModel.session_id == session_id,
+                ChatMessageModel.role == "user",
+            )
+            .order_by(ChatMessageModel.create_time.asc())
+        )
+        user_msgs = user_result.scalars().all()
+
+        # 取 task_id 列表
+        task_ids = [m.task_id for m in user_msgs]
+
+        # 批量取对应的 assistant 消息
+        assist_map: dict[str, ChatMessageModel] = {}
+        if task_ids:
+            assist_result = await self.session.execute(
+                select(ChatMessageModel).where(
+                    ChatMessageModel.task_id.in_(task_ids),
+                    ChatMessageModel.role == "assistant",
+                )
+            )
+            for m in assist_result.scalars().all():
+                assist_map[m.task_id] = m
+
+        tasks = []
+        for user_msg in user_msgs:
+            assist_msg = assist_map.get(user_msg.task_id)
+            tasks.append({
+                "task_id": user_msg.task_id,
+                "query_text": user_msg.query_text,
+                "create_time": user_msg.create_time,
+                "error": assist_msg.error if assist_msg else None,
+                "row_count": assist_msg.row_count if assist_msg else None,
+            })
+
+        return tasks
+
+    async def delete_by_task_id(self, task_id: str) -> tuple[int, bool]:
+        """删除 task_id 下的所有消息（user + assistant）。
+
+        如果删除后该 session 无剩余消息，则同时清理 chat_session 记录。
+        返回 (deleted_count, session_cleaned)。
+        幂等：task_id 不存在时返回 (0, False)。
+        """
+        # 先查出该 task_id 对应的 session_id
+        probe = await self.session.execute(
+            select(ChatMessageModel.session_id).where(
+                ChatMessageModel.task_id == task_id
+            ).limit(1)
+        )
+        session_id = probe.scalars().first()
+
+        # 删除所有匹配 task_id 的消息
+        del_result = await self.session.execute(
+            delete(ChatMessageModel).where(ChatMessageModel.task_id == task_id)
+        )
+        deleted_count = del_result.rowcount
+
+        session_cleaned = False
+        if session_id and deleted_count > 0:
+            # 检查该 session 是否还有剩余消息
+            remain_result = await self.session.execute(
+                select(func.count()).select_from(ChatMessageModel).where(
+                    ChatMessageModel.session_id == session_id
+                )
+            )
+            remaining = remain_result.scalar()
+            if remaining == 0:
+                await self.session.execute(
+                    delete(ChatSessionModel).where(
+                        ChatSessionModel.session_id == session_id
+                    )
+                )
+                session_cleaned = True
+
+        return deleted_count, session_cleaned
+
+    async def delete_session(self, session_id: str) -> tuple[int, bool]:
+        """删除整个会话及其所有消息。
+
+        先删 chat_message，再删 chat_session。
+        返回 (deleted_message_count, session_existed)。
+        幂等：session 不存在时返回 (0, False)。
+        """
+        # 先检查 session 是否存在
+        probe = await self.session.execute(
+            select(ChatSessionModel.id).where(
+                ChatSessionModel.session_id == session_id
+            )
+        )
+        if probe.scalars().first() is None:
+            return 0, False
+
+        # 删除该 session 的所有消息
+        msg_result = await self.session.execute(
+            delete(ChatMessageModel).where(
+                ChatMessageModel.session_id == session_id
+            )
+        )
+        deleted_msg_count = msg_result.rowcount
+
+        # 删除 session 自身
+        await self.session.execute(
+            delete(ChatSessionModel).where(
+                ChatSessionModel.session_id == session_id
+            )
+        )
+
+        return deleted_msg_count, True

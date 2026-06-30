@@ -17,7 +17,6 @@ Phase 5 改造：
 from __future__ import annotations
 
 import hashlib
-import uuid
 
 from fastapi import APIRouter, HTTPException, Query as QueryParam
 from pydantic import BaseModel, Field
@@ -28,10 +27,13 @@ from app.clients.mysql_client_manager import mysql_client_manager_meta, mysql_cl
 from app.core.log import logger
 from app.repositories.mysql.chat_mysql_repository import ChatMysqlRepository
 from app.repositories.mysql.dw_mysql_repository import DwMySQLRepository
-from skills.nl2sql.scripts.sql_rules import check_non_select_statement
 from app.services.query_service import get_query_service
+from skills.nl2sql.scripts.sql_rules import check_non_select_statement
 
-query_router = APIRouter()
+query_router = APIRouter(
+    prefix="/talk",
+    tags=["对话信息"]
+)
 
 # 单例式 service 实例（启动后由 lifespan 初始化，或首次使用时懒加载）
 _query_service = get_query_service()
@@ -51,7 +53,7 @@ class ApprovalAction(BaseModel):
     reason: str = Field(default="", description="拒绝原因（approved=false 时填写）")
 
 
-@query_router.post("/api/query")
+@query_router.post("/query")
 async def query(body: QuerySchema):
     """自然语言查询接口。
 
@@ -84,8 +86,8 @@ async def query(body: QuerySchema):
 
         # 流式输出 Agent 事件
         async for sse_line in query_service.query(
-            body.query,
-            session_id=user_session_id or "",
+                body.query,
+                session_id=user_session_id or "",
         ):
             yield sse_line
 
@@ -125,7 +127,7 @@ async def query(body: QuerySchema):
     )
 
 
-@query_router.post("/api/query/stream")
+@query_router.post("/query/stream")
 async def query_stream(query: str = QueryParam(..., description="用户自然语言查询")):
     """流式查询接口（GET 参数方式）。
 
@@ -154,11 +156,11 @@ async def query_stream(query: str = QueryParam(..., description="用户自然语
 # 分页接口（Phase 5）
 # ============================================================
 
-@query_router.get("/api/query/page")
+@query_router.get("/query/page")
 async def get_page(
-    task_id: str = QueryParam(..., description="查询任务 ID"),
-    page: int = QueryParam(1, ge=1, description="页码，从 1 开始"),
-    page_size: int = QueryParam(20, ge=1, le=100, description="每页行数，默认 20，最大 100"),
+        task_id: str = QueryParam(..., description="查询任务 ID"),
+        page: int = QueryParam(1, ge=1, description="页码，从 1 开始"),
+        page_size: int = QueryParam(20, ge=1, le=100, description="每页行数，默认 20，最大 100"),
 ):
     """分页翻页接口。
 
@@ -233,7 +235,7 @@ async def get_page(
 # 人在回路审批接口（Phase 4）
 # ============================================================
 
-@query_router.post("/api/query/approve")
+@query_router.post("/query/approve")
 async def approve_execution(action: ApprovalAction):
     """人在回路审批接口。
 

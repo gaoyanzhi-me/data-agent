@@ -11,12 +11,15 @@ from fastapi import APIRouter, HTTPException
 from app.api.schemas.chart_schema import ChartRequest, ChartResponse
 from app.services.chart_service import ChartAnalysisError, ChartService
 
-chart_router = APIRouter(tags=["图表分析"])
+chart_router = APIRouter(
+    prefix="/chart",
+    tags=["图表分析"]
+)
 
 _chart_service = ChartService()
 
 
-@chart_router.post("/api/query/analyze", response_model=ChartResponse)
+@chart_router.post("/analyze", response_model=ChartResponse)
 async def analyze_chart(body: ChartRequest):
     """图表分析接口。
 
