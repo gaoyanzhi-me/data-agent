@@ -3,21 +3,32 @@
 使用 Deep Agents 构建的 Agent 处理用户查询，
 以 SSE 流式返回执行进度和最终结果。
 
-SSE 输出格式（遵循 design doc `deepagents_transformation.md` §8.5）：
+SSE 输出格式：
 - data: {"stage": "提取业务关键词"}       — 执行阶段进度
 - data: {"message": "LLM token 流"}       — 推理文本（可选）
 - data: {"approval_required": {...}}      — 人在回路审批请求
-- data: {"result": "查询结果..."}         — 最终结果（execute_sql 完成后）
+- data: {"result": {"session_id":"...","task_id":"...","result_json":[...],"page_info":{...}}}  — 统一结果
 - data: {"error": "错误描述"}             — 异常
+
+Phase 5 改造：
+- 新增 GET /api/query/page 分页接口（含 sql_hash 校验 + 动态 row_count 更新）
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Query as QueryParam
+import hashlib
+import uuid
+
+from fastapi import APIRouter, HTTPException, Query as QueryParam
 from pydantic import BaseModel, Field
 from starlette.responses import StreamingResponse
 
 from app.api.schemas.query_schema import QuerySchema
+from app.clients.mysql_client_manager import mysql_client_manager_meta, mysql_client_manager_dw
+from app.core.log import logger
+from app.repositories.mysql.chat_mysql_repository import ChatMysqlRepository
+from app.repositories.mysql.dw_mysql_repository import DwMySQLRepository
+from skills.nl2sql.scripts.sql_rules import check_non_select_statement
 from app.services.query_service import get_query_service
 
 query_router = APIRouter()
@@ -46,16 +57,62 @@ async def query(body: QuerySchema):
 
     接收用户自然语言问题，通过 Deep Agent 处理并返回 SSE 流式结果。
 
-    返回格式（SSE text/event-stream，design doc §8.5）：
+    返回格式（SSE text/event-stream）：
     - data: {"stage": "..."}       — 进度阶段
     - data: {"message": "..."}     — LLM 推理 token
-    - data: {"result": "..."}      — 最终查询结果
+    - data: {"result": {...}}      — 统一查询结果
     - data: {"error": "..."}       — 异常信息
     """
+    user_session_id = body.session_id
+
+    # Phase 4: 入口处检查对话数量限制
+    if user_session_id:
+        async with mysql_client_manager_meta.session_factory() as meta_session:
+            chat_repo = ChatMysqlRepository(meta_session)
+            count = await chat_repo.count_by_session(user_session_id)
+        if count >= 20:
+            raise HTTPException(
+                status_code=429,
+                detail="当前会话对话数量已达上限（10组对话），请新建会话继续",
+            )
 
     async def generate():
-        async for sse_line in _query_service.query(body.query):
+        """SSE 生成器：流式输出 Agent 事件 + 流结束后保存对话。"""
+        query_service = get_query_service()
+        executed_sql = ""
+        row_count = 0
+
+        # 流式输出 Agent 事件
+        async for sse_line in query_service.query(
+            body.query,
+            session_id=user_session_id or "",
+        ):
             yield sse_line
+
+        # 流结束后：读取执行信息
+        task_id = query_service.task_id
+        executed_sql = query_service.executed_sql
+        row_count = query_service.executed_row_count
+        actual_session_id = query_service.session_id
+
+        # 保存对话到 meta 库（使用单一数据库事务）
+        if task_id:
+            sql_hash = (
+                hashlib.sha256(executed_sql.encode()).hexdigest()
+                if executed_sql else None
+            )
+            async with mysql_client_manager_meta.session_factory() as meta_session:
+                async with meta_session.begin():
+                    chat_repo = ChatMysqlRepository(meta_session)
+                    await chat_repo.save_conversation(
+                        session_id=actual_session_id,
+                        task_id=task_id,
+                        user_query=body.query,
+                        sql=executed_sql if executed_sql else None,
+                        sql_hash=sql_hash,
+                        error=None if executed_sql else "SQL 未生成",
+                        row_count=row_count if executed_sql else None,
+                    )
 
     return StreamingResponse(
         generate(),
@@ -91,6 +148,85 @@ async def query_stream(query: str = QueryParam(..., description="用户自然语
             "X-Accel-Buffering": "no",
         },
     )
+
+
+# ============================================================
+# 分页接口（Phase 5）
+# ============================================================
+
+@query_router.get("/api/query/page")
+async def get_page(
+    task_id: str = QueryParam(..., description="查询任务 ID"),
+    page: int = QueryParam(1, ge=1, description="页码，从 1 开始"),
+    page_size: int = QueryParam(20, ge=1, le=100, description="每页行数，默认 20，最大 100"),
+):
+    """分页翻页接口。
+
+    根据 task_id 从缓存中取出 SQL，构造 LIMIT/OFFSET 查询返回指定页数据。
+    每次请求重新 COUNT(*) 以保证数据一致性，row_count 变化时自动更新。
+
+    参数：
+        task_id: 查询任务 ID（来自 SSE result.task_id）
+        page: 页码（从 1 开始）
+        page_size: 每页行数（1-100，默认 20）
+
+    返回：
+        {"data": [...], "page": 2, "page_size": 20, "total": 159}
+    """
+    # 1. 从 chat_message 取 SQL + row_count
+    async with mysql_client_manager_meta.session_factory() as meta_session:
+        chat_repo = ChatMysqlRepository(meta_session)
+        msg = await chat_repo.get_by_task_id(task_id)
+
+    if not msg or not msg.sql:
+        raise HTTPException(status_code=404, detail="task_id 不存在或 SQL 为空")
+
+    # 2. 校验 sql_hash 防篡改
+    sql = msg.sql
+    computed_hash = hashlib.sha256(sql.encode()).hexdigest()
+    if computed_hash != msg.sql_hash:
+        logger.warning("task_id={} sql_hash 校验失败", task_id)
+        raise HTTPException(status_code=400, detail="SQL 校验失败，可能被篡改")
+
+    # 3. 安全检查
+    violation = check_non_select_statement(sql)
+    if violation:
+        raise HTTPException(status_code=400, detail=f"SQL 安全校验失败：{violation.message}")
+
+    # 4. 重新执行 COUNT(*) 获取最新 total
+    if mysql_client_manager_dw.session_factory is None:
+        mysql_client_manager_dw.init()
+
+    async with mysql_client_manager_dw.session_factory() as dw_session:
+        dw_repo = DwMySQLRepository(dw_session)
+
+        count_sql = f"SELECT COUNT(*) AS total FROM ({sql}) AS _cnt"
+        count_result = await dw_repo.execute_sql(count_sql)
+        fresh_total = count_result[0]["total"]
+
+        # 5. 如果 total 发生变化，更新 chat_message.row_count
+        if fresh_total != msg.row_count:
+            async with mysql_client_manager_meta.session_factory() as meta_session:
+                async with meta_session.begin():
+                    update_repo = ChatMysqlRepository(meta_session)
+                    await update_repo.update_row_count(task_id, fresh_total)
+            logger.info("task_id={} row_count 更新: {} → {}", task_id, msg.row_count, fresh_total)
+
+        # 6. 超出范围返回空
+        if (page - 1) * page_size >= fresh_total:
+            return {"data": [], "page": page, "page_size": page_size, "total": fresh_total}
+
+        # 7. 构造分页 SQL + 执行
+        offset = (page - 1) * page_size
+        page_sql = f"SELECT * FROM ({sql}) AS _p LIMIT {page_size} OFFSET {offset}"
+        data = await dw_repo.execute_sql(page_sql)
+
+    return {
+        "data": data,
+        "page": page,
+        "page_size": page_size,
+        "total": fresh_total,
+    }
 
 
 # ============================================================

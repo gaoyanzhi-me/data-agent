@@ -8,6 +8,7 @@ import uvicorn
 from fastapi import FastAPI, Request
 
 from app.api.routers.query_router import query_router
+from app.api.routers.chart_router import chart_router
 from app.core.context import set_request_id
 from app.core.lifespan import lifespan
 
@@ -21,6 +22,7 @@ app = FastAPI(
 
 # 注册路由
 app.include_router(query_router)
+app.include_router(chart_router)
 
 
 # 请求ID中间件

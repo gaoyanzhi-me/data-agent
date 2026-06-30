@@ -1,10 +1,17 @@
 """execute_sql_tool - 在数据仓库中执行 SQL 查询。
 
 输入：sql（str，待执行的 SELECT 语句）
-输出：查询结果（str，Markdown 表格格式）
+输出：查询状态字符串（str），实际数据通过进程级缓存传递给 QueryService
 
 ⚠️ 仅支持 SELECT 查询，不支持 INSERT/UPDATE/DELETE/ALTER。
 执行前会先 EXPLAIN 校验语法。校验失败时自动用 LLM 修复 1 次。
+
+改造（Phase 2）：
+- 移除 Markdown 表格格式化
+- 加入 COUNT(*) 获取总行数
+- 加入 LIMIT 20 获取首页数据
+- 写入进程级缓存 _result_cache，供 QueryService 跨函数读取
+- 返回简短状态字符串给 LLM
 
 注意：此工具执行前需要用户审批（interrupt_on 配置）。
 """
@@ -20,12 +27,18 @@ from langchain_core.tools import tool
 from app.clients.ai_clients import AIClients
 from app.clients.mysql_client_manager import mysql_client_manager_dw
 from app.conf.app_config import app_config
-from app.conf.meta_config import get_column_cn_name_map
-from app.core.context import get_progress_queue
+from app.core.context import get_progress_queue, get_request_id
 from app.core.log import logger
 from app.deep_agent.prompts import FIX_SQL_PROMPT
 from app.repositories.mysql.dw_mysql_repository import DwMySQLRepository
 from skills.nl2sql.scripts.sql_rules import check_non_select_statement
+
+
+# ============================================================
+# 进程级缓存 — execute_sql 结果 → QueryService._map_event 读取
+# ============================================================
+
+_result_cache: dict[int, dict] = {}
 
 
 def _extract_sql(text: str) -> str:
@@ -102,25 +115,29 @@ async def execute_sql_tool(sql: str) -> str:
 
     参数：
         sql: 待执行的 SELECT SQL 语句
+
+    返回（给 LLM）：
+        简短状态字符串（如 "✅ 查询成功，返回 156 行"）
+    实际查询数据通过进程级缓存 _result_cache 传递给 QueryService。
     """
     # 从可能的 markdown 代码块中提取纯 SQL
     sql = _extract_sql(sql)
     # 清理尾部多余字符
     sql = sql.strip().rstrip(";")
-    
+
     # 安全检查：只允许只读查询（SELECT/WITH/EXPLAIN/SHOW/DESCRIBE）
     violation = check_non_select_statement(sql)
     if violation:
         return f"❌ 错误：{violation.message}。{violation.suggestion or ''}"
-    
+
     # 确保 MySQL 连接已初始化
     if mysql_client_manager_dw.session_factory is None:
         mysql_client_manager_dw.init()
-    
+
     # 从 session_factory 获取 session
     async with mysql_client_manager_dw.session_factory() as session:
         repo = DwMySQLRepository(session)
-        
+
         # 1. 校验 SQL（校验失败 → 自动修复 1 次 → 再校验）
         sql_to_execute = sql
         try:
@@ -142,55 +159,41 @@ async def execute_sql_tool(sql: str) -> str:
             except Exception as e2:
                 await _push_progress("SQL 二次修复后仍校验失败")
                 return f"❌ SQL 校验失败，二次修复后仍错误：{str(e2)}"
-        
-        # 2. 执行 SQL
+
+        # 2. 获取总行数
         try:
-            results = await repo.execute_sql(sql_to_execute)
+            count_sql = f"SELECT COUNT(*) AS total FROM ({sql_to_execute}) AS _cnt"
+            count_result = await repo.execute_sql(count_sql)
+            total = count_result[0]["total"]
+        except Exception as e:
+            return f"❌ COUNT(*) 执行失败：{str(e)}"
+
+        # 3. 执行 SQL + LIMIT 20（首页数据）
+        try:
+            page_sql = f"SELECT * FROM ({sql_to_execute}) AS _p LIMIT 20"
+            first_page = await repo.execute_sql(page_sql)
         except Exception as e:
             return f"❌ SQL 执行失败：{str(e)}"
-    
-    # 3. 格式化结果
-    if not results:
-        return "查询成功，但无结果返回（空结果集）。"
-    
-    # 限制返回行数
-    max_rows = 50
-    if len(results) > max_rows:
-        results = results[:max_rows]
-        truncated = True
-    else:
-        truncated = False
-    
-    # 格式化为 Markdown 表格（列头使用中文显示名）
-    columns = list(results[0].keys())
-    cn_map = get_column_cn_name_map()
-    cn_columns = [cn_map.get(c, c) for c in columns]
-    
-    lines = [
-        f"✅ 查询成功，返回 {len(results)} 行",
-        "",
-        "| " + " | ".join(cn_columns) + " |",
-        "|" + "|".join(["---"] * len(cn_columns)) + "|",
-    ]
-    
-    for row in results:
-        # 截断过长的字段值
-        formatted_row = []
-        for c in columns:
-            val = str(row[c])
-            if len(val) > 50:
-                val = val[:47] + "..."
-            # 转义 Markdown 表格特殊字符
-            val = val.replace("|", "\\|").replace("\n", " ")
-            formatted_row.append(val)
-        
-        lines.append("| " + " | ".join(formatted_row) + " |")
-    
-    if truncated:
-        lines.append("")
-        lines.append(f"*（结果已截断，仅显示前 {max_rows} 行。总结果数：{len(results)}）*")
-    
-    return "\n".join(lines)
+
+    # 4. 写入进程级缓存（供 QueryService._map_event 读取）
+    request_id = get_request_id()
+    _result_cache[request_id] = {
+        "data": first_page,
+        "total": total,
+        "sql": sql_to_execute,  # 保存给 QueryService 写 chat_message 用
+    }
+
+    # 5. 返回状态字符串给 LLM
+    return f"✅ 查询成功，返回 {total} 行"
 
 
-__all__ = ["execute_sql_tool"]
+def get_result_cache(request_id: int) -> dict | None:
+    """取出进程级缓存的查询结果（QueryService 调用，用后即删）。
+
+    返回：
+        {"data": [...], "total": int, "sql": str} 或 None
+    """
+    return _result_cache.pop(request_id, None)
+
+
+__all__ = ["execute_sql_tool", "get_result_cache"]

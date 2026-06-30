@@ -3,11 +3,11 @@
 将 Deep Agent 的创建、调用和 SSE 流式输出封装在服务层，
 与 API 路由解耦。遵循设计文档 `deepagents_transformation.md` §8.5 的格式约定。
 
-SSE 输出格式（3 种事件）：
-- data: {"stage": "检索字段信息"}                 — 节点/任务开始
-- data: {"stage": "检索字段信息 ✓，耗时 1.2s"}    — 节点完成（含耗时）
+SSE 输出格式（4 种事件）：
+- data: {"stage": "检索字段信息"}                      — 节点/任务开始
+- data: {"stage": "检索字段信息 ✓，耗时 1.2s"}         — 节点完成（含耗时）
 - data: {"stage": "任务完成：检索相关字段，耗时 2.1s"}  — Sub-Agent 任务完成
-- data: {"result": "查询结果"}                    — execute_sql 执行结果（在此之后 SSE 流立即关闭）
+- data: {"result": {"session_id":"...","task_id":"...","result_json":[...],"page_info":{...}}}  — 统一结果（Phase 3）
 """
 
 from __future__ import annotations
@@ -15,12 +15,14 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+import uuid
 from typing import AsyncGenerator, Dict, Optional
 
-from app.core.context import set_progress_queue
-from app.core.log import logger  # 使用已配置 patch + handler 的 logger，而非裸 loguru
+from app.core.context import set_progress_queue, get_request_id
+from app.core.log import logger
 from app.deep_agent.agent import create_nl2sql_agent
 from app.deep_agent.config import DeepAgentConfig
+from app.deep_agent.tools.execute_sql import get_result_cache
 from app.deep_agent.tools.get_table_schema import clear_table_schema_cache
 
 # ============================================================
@@ -105,10 +107,17 @@ class QueryService:
         self._task_subagent_types: Dict[str, str] = {}
         # execute_sql 是否已完成 — 标记后立即 break SSE 流，跳过 LLM 二次分析
         self._sql_executed: bool = False
+        # Phase 3: 当前请求的 session_id 和 task_id（由 query() 入口设置）
+        self._session_id: str = ""
+        self._task_id: str = ""
+        # Phase 3: execute_sql 执行后保存的 SQL 和行数（供 Phase 4 写入 chat_message）
+        self._executed_sql: str = ""
+        self._executed_row_count: int = 0
 
     async def query(
         self,
         user_query: str,
+        session_id: str = "",
         disable_interrupt: bool = False,
     ) -> AsyncGenerator[str, None]:
         """执行自然语言查询，以 SSE 格式流式返回结果。
@@ -118,21 +127,28 @@ class QueryService:
 
         参数：
             user_query: 用户自然语言查询
+            session_id: 会话ID（空字符串时自动生成 sess_xxx）
             disable_interrupt: 是否禁用人工审批（测试/调试用）
 
         Yields:
             SSE 格式字符串，例如:
                 data: {"stage": "提取业务关键词"}\n\n
-                data: {"result": "查询结果"}\n\n
+                data: {"result": {"session_id":"...","task_id":"...","result_json":[...],"page_info":{...}}}\n\n
                 data: {"error": "错误信息"}\n\n
         """
         interrupt_on = {} if disable_interrupt else None
+
+        # Phase 3: 生成 session_id 和 task_id
+        self._session_id = session_id or f"sess_{uuid.uuid4().hex[:12]}"
+        self._task_id = f"task_{uuid.uuid4().hex[:12]}"
 
         # 每次查询重置工具调用跟踪状态
         self._tool_start_times.clear()
         self._logged_tool_starts.clear()
         self._task_subagent_types.clear()
         self._sql_executed = False
+        self._executed_sql = ""
+        self._executed_row_count = 0
         # 清空表结构缓存，保证每次查询都会重新拉取一次，本次查询内重复调用则命中缓存
         clear_table_schema_cache()
 
@@ -209,6 +225,26 @@ class QueryService:
                 pass
             await asyncio.gather(agent_task, progress_task, return_exceptions=True)
 
+    @property
+    def session_id(self) -> str:
+        """获取当前请求的 session_id（供 Phase 4 对话保存使用）。"""
+        return self._session_id
+
+    @property
+    def task_id(self) -> str:
+        """获取当前请求的 task_id（供 Phase 4 对话保存使用）。"""
+        return self._task_id
+
+    @property
+    def executed_sql(self) -> str:
+        """获取 execute_sql 执行的 SQL 语句（供 Phase 4 对话保存使用）。"""
+        return self._executed_sql
+
+    @property
+    def executed_row_count(self) -> int:
+        """获取 execute_sql 执行结果的总行数（供 Phase 4 对话保存使用）。"""
+        return self._executed_row_count
+
     # -------- 事件映射 --------
 
     def _map_event(self, event: dict) -> Optional[str]:
@@ -275,18 +311,36 @@ class QueryService:
 
             output = data.get("output", "")
 
-            # execute_sql → 日志打印结果摘要，并开启后续 LLM token 推送
+            # execute_sql → 从进程缓存读取数据，emit 统一 result 格式
             if tool_name == "execute_sql_tool":
                 self._sql_executed = True
-                result_preview = _truncate(str(output), 300)
+                cached = get_result_cache(get_request_id())
                 logger.info(
-                    "--- {} 完成 --- 耗时: {} ---\n{}",
-                    stage_desc, elapsed, result_preview,
+                    "--- {} 完成 --- 耗时: {} ---",
+                    stage_desc, elapsed,
                 )
-                return (
-                    _sse_data({"stage": display_name})
-                    + _sse_data({"result": str(output)[:3000]})
-                )
+                if cached:
+                    total = cached["total"]
+                    lines = (
+                        _sse_data({"stage": f"查询执行 ✓，返回 {total} 行"})
+                        + _sse_data({"result": {
+                            "session_id": self._session_id,
+                            "task_id": self._task_id,
+                            "result_json": cached["data"],
+                            "page_info": {
+                                "total": total,
+                                "page": 1,
+                                "page_size": 20,
+                                "has_more": total > 20,
+                            },
+                        }})
+                    )
+                    # 保存 SQL 信息供后续写入 chat_message（Phase 4）
+                    self._executed_sql = cached["sql"]
+                    self._executed_row_count = total
+                    return lines
+                else:
+                    return _sse_data({"stage": display_name})
 
             return _sse_data({"stage": display_name})
 
