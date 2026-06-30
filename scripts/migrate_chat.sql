@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS chat_message (
     task_id     VARCHAR(64) NOT NULL       COMMENT '任务ID（分页/图表接口的查询键）',
     role        VARCHAR(16) NOT NULL       COMMENT '角色：user 或 assistant',
     query_text  TEXT                       COMMENT '用户自然语言问题（role=user 时）',
-    sql         TEXT                       COMMENT '生成的 SQL（role=assistant 时）',
+    sql_text    TEXT                       COMMENT '生成的 SQL（role=assistant 时）',
     sql_hash    VARCHAR(64)                COMMENT 'SQL 的 SHA256 值（防篡改校验）',
     error       TEXT                       COMMENT '错误信息（role=assistant 失败时）',
     row_count   INT                        COMMENT '结果总行数',

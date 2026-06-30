@@ -110,7 +110,7 @@ async def query(body: QuerySchema):
                         session_id=actual_session_id,
                         task_id=task_id,
                         user_query=body.query,
-                        sql=executed_sql if executed_sql else None,
+                        sql_text=executed_sql if executed_sql else None,
                         sql_hash=sql_hash,
                         error=None if executed_sql else "SQL 未生成",
                         row_count=row_count if executed_sql else None,
@@ -180,11 +180,11 @@ async def get_page(
         chat_repo = ChatMysqlRepository(meta_session)
         msg = await chat_repo.get_by_task_id(task_id)
 
-    if not msg or not msg.sql:
+    if not msg or not msg.sql_text:
         raise HTTPException(status_code=404, detail="task_id 不存在或 SQL 为空")
 
     # 2. 校验 sql_hash 防篡改
-    sql = msg.sql
+    sql = msg.sql_text
     computed_hash = hashlib.sha256(sql.encode()).hexdigest()
     if computed_hash != msg.sql_hash:
         logger.warning("task_id={} sql_hash 校验失败", task_id)

@@ -355,10 +355,10 @@ class ChartService:
             chat_repo = ChatMysqlRepository(meta_session)
             msg = await chat_repo.get_by_task_id(task_id)
 
-        if not msg or not msg.sql:
+        if not msg or not msg.sql_text:
             raise ChartAnalysisError("task_id 不存在或 SQL 为空")
 
-        sql = msg.sql
+        sql = msg.sql_text
 
         # 2. 校验 sql_hash
         computed_hash = hashlib.sha256(sql.encode()).hexdigest()

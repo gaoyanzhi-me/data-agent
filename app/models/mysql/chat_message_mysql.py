@@ -32,7 +32,8 @@ class ChatMessageModel(Base):
         nullable=True,
         comment="用户自然语言问题（role=user 时）",
     )
-    sql: Mapped[str | None] = mapped_column(
+    sql_text: Mapped[str | None] = mapped_column(
+        "sql_text",
         Text,
         nullable=True,
         comment="生成的 SQL（role=assistant 时）",
