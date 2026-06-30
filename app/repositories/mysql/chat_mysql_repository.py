@@ -111,7 +111,7 @@ class ChatMysqlRepository:
             create_time=now,
         ))
 
-        # 3. 插入 assistant 消息
+        # 3. 插入 assistant 消息（create_time +1s，避免与 user 时间碰撞导致排序错乱）
         self.session.add(ChatMessageModel(
             id=str(uuid4()),
             session_id=session_id,
@@ -121,7 +121,7 @@ class ChatMysqlRepository:
             sql_hash=sql_hash,
             error=error,
             row_count=row_count,
-            create_time=now,
+            create_time=now + 1,
         ))
 
     async def session_exists(self, session_id: str) -> bool:
