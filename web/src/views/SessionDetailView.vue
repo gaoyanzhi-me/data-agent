@@ -81,8 +81,8 @@
           <!-- 图表区域 -->
           <div v-if="taskCharts[task.task_id]" class="task-chart">
             <div
-              v-for="(chart, chartIdx) in taskCharts[task.task_id]"
-              :key="chartIdx"
+              v-for="(chart, chartIdx) in chartList(task.task_id)"
+              :key="chart.key"
               class="chart-container"
               :ref="(el) => setChartRef(task.task_id, chartIdx, el)"
             />
@@ -102,6 +102,7 @@ import * as echarts from 'echarts'
 import { useChatStore } from '@/stores/chat'
 import { queryPage } from '@/api/query'
 import { analyzeChart as analyzeChartApi } from '@/api/chart'
+import type { ChartOption } from '@/types/api'
 
 const store = useChatStore()
 const route = useRoute()
@@ -119,13 +120,20 @@ function formatTimestamp(ts: number): string {
 const taskData = reactive<Record<string, any[]>>({})
 const taskColumns = reactive<Record<string, string[]>>({})
 const taskPages = reactive<Record<string, { total: number; page_size: number }>>({})
-const taskCharts = reactive<Record<string, any[]>>({})
+const taskCharts = reactive<Record<string, Record<string, ChartOption>>>({})
 const chartInstances: Record<string, echarts.ECharts[]> = {}
 
 function setChartRef(taskId: string, idx: number, el: any) {
   if (!el) return
   if (!chartInstances[taskId]) chartInstances[taskId] = []
   chartInstances[taskId][idx] = echarts.init(el)
+}
+
+/** 把 charts 字典转成数组（含原 key，方便后续 render 用 label） */
+function chartList(taskId: string): Array<{ key: string; chart: ChartOption }> {
+  const charts = taskCharts[taskId]
+  if (!charts) return []
+  return Object.entries(charts).map(([key, chart]) => ({ key, chart }))
 }
 
 onMounted(async () => {
@@ -171,11 +179,12 @@ async function analyzeChart(taskId: string) {
     await nextTick()
 
     // 渲染 ECharts
-    for (const [key, option] of Object.entries(chartData.charts)) {
+    for (const [key, chart] of Object.entries(chartData.charts)) {
       const idx = Object.keys(chartData.charts).indexOf(key)
       const instance = chartInstances[taskId]?.[idx]
+      const option = chart?.data ?? chart
       if (instance) {
-        instance.setOption(option as any)
+        instance.setOption(option as any, true)
         // 自适应
         setTimeout(() => instance.resize(), 100)
       }

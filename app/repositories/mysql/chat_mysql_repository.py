@@ -41,6 +41,19 @@ class ChatMysqlRepository:
         )
         return result.scalars().first()
 
+    async def get_user_query_by_task_id(self, task_id: str) -> str | None:
+        """根据 task_id 获取同组 user 消息的 query_text。
+
+        用于图表分析接口把"用户原始问题"返回给前端展示标题。
+        """
+        result = await self.session.execute(
+            select(ChatMessageModel.query_text).where(
+                ChatMessageModel.task_id == task_id,
+                ChatMessageModel.role == "user",
+            )
+        )
+        return result.scalars().first()
+
     async def count_by_session(self, session_id: str) -> int:
         """统计指定会话中 user 角色的消息数量。
 

@@ -15,3 +15,4 @@ class ChartResponse(BaseModel):
     analyzable: bool = Field(..., description="是否可图表化")
     reason: Optional[str] = Field(None, description="不可图表化时的原因说明")
     charts: dict = Field(default_factory=dict, description="可用的图表配置（键为图表类型名）")
+    query_text: Optional[str] = Field(None, description="当前任务对应的用户原始问题")

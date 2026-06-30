@@ -5,7 +5,16 @@
       <!-- ========== 左侧品牌区 ========== -->
       <div class="login-brand">
         <div class="login-brand-header">
-          <div class="login-brand-icon">⚡</div>
+          <div class="login-brand-icon">
+            <svg viewBox="0 0 1024 1024" width="36" height="36" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <rect width="1024" height="1024" rx="220" fill="#EEF2FF"/>
+              <path d="M512 240c176.731 0 320 71.634 320 160s-143.269 160-320 160S192 588.366 192 500c0-88.366 143.269-160 320-160z" fill="#4F46E5"/>
+              <path d="M192 496v176c0 88.366 143.269 160 320 160s320-71.634 320-160V496" stroke="#4F46E5" stroke-width="52" stroke-linecap="round"/>
+              <path d="M192 336v160c0 88.366 143.269 160 320 160s320-71.634 320-160V336" stroke="#6366F1" stroke-width="52" stroke-linecap="round"/>
+              <path d="M680 280l128-96v96" stroke="#4F46E5" stroke-width="48" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M680 184l128 96" stroke="#4F46E5" stroke-width="48" stroke-linecap="round"/>
+            </svg>
+          </div>
           <div class="login-brand-title-group">
             <span class="login-brand-name">智慧数仓</span>
             <span class="login-brand-en">AI-Powered Data Intelligence</span>
@@ -260,15 +269,13 @@ function handleLogin() {
 .login-brand-icon {
   width: 56px;
   height: 56px;
-  border-radius: 50%;
+  border-radius: 20px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 28px;
   flex-shrink: 0;
-  background: linear-gradient(135deg, #3b82f6, #2563eb);
-  color: #fff;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.2);
+  background: linear-gradient(135deg, #6366f1, #4f46e5);
+  box-shadow: 0 2px 12px rgba(79, 70, 229, 0.3);
 }
 
 .login-brand-title-group {

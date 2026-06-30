@@ -3,14 +3,16 @@
     <!-- 用户消息：右对齐气泡 -->
     <template v-if="message.role === 'user'">
       <div class="message-row user-row">
-        <div class="user-bubble">
-          <div class="user-text">{{ message.content }}</div>
+        <div class="user-message-area">
+          <div class="user-bubble">
+            <div class="user-text">{{ message.content }}</div>
+          </div>
           <div class="user-actions">
             <button class="action-icon" title="复制" @click.stop="handleCopy">
               <el-icon><CopyDocument /></el-icon>
             </button>
             <button
-              v-if="totalRounds > 1 && message.taskId"
+              v-if="message.taskId"
               class="action-icon delete"
               title="删除当前对话"
               @click.stop="handleDelete"
@@ -28,7 +30,7 @@
         <div class="assistant-avatar">
           <svg viewBox="0 0 1024 1024" width="22" height="22" fill="none" xmlns="http://www.w3.org/2000/svg">
             <path d="M512 170.667c188.587 0 341.333 152.747 341.333 341.333 0 188.587-152.747 341.333-341.333 341.333S170.667 700.587 170.667 512 323.413 170.667 512 170.667z" fill="#fff"/>
-            <path d="M405.333 405.333h85.334V618.667H405.333V405.333zM533.333 405.333h85.334V618.667h-85.334V405.333z" fill="#4F46E5"/>
+            <path d="M576 448H469.333L533.333 272 384 554.667h106.667L426.667 752 640 480l-64-32z" fill="#fbbf24"/>
           </svg>
         </div>
         <div class="assistant-content">
@@ -174,21 +176,28 @@ function handleDelete() {
   justify-content: flex-end;
 }
 
+.user-message-area {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  max-width: 80%;
+}
+
 .assistant-row {
   gap: 14px;
 }
 
 .user-bubble {
-  max-width: 80%;
-  background: #eef5ff;
-  border: 1px solid #dbeafe;
+  background: linear-gradient(135deg, #eaf3ff 0%, #e0ecff 100%);
   border-radius: 18px;
   border-bottom-right-radius: 6px;
-  padding: 12px 16px;
-  color: #1e3a8a;
+  padding: 10px 16px;
+  color: #2553a6;
   font-size: 15px;
   line-height: 1.6;
-  position: relative;
+  border: 1px solid rgba(189, 209, 245, 0.5);
+  max-width: 100%;
+  word-break: break-word;
 }
 
 .user-text {
@@ -196,19 +205,19 @@ function handleDelete() {
   word-break: break-word;
 }
 
+/* DeepSeek 风格：整个区域分上下两块，下面是按钮操作区 */
 .user-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
-  margin-top: 8px;
-  padding-top: 6px;
-  border-top: 1px solid rgba(59, 130, 246, 0.12);
+  gap: 4px;
+  margin-top: 6px;
   opacity: 0;
   transition: opacity 0.2s;
 }
 
-.user-bubble:hover .user-actions {
+.user-message-area:hover .user-actions,
+.user-actions:focus-within {
   opacity: 1;
 }
 
@@ -218,13 +227,15 @@ function handleDelete() {
   border-radius: 8px;
   border: 1px solid #e5e7eb;
   background: #fff;
-  color: #9ca3af;
+  color: #6b7280;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   transition: all 0.2s;
   font-size: 14px;
+  padding: 0;
+  font-family: inherit;
 }
 
 .action-icon:hover {

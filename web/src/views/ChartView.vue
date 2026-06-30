@@ -99,7 +99,12 @@ const taskId = route.params.taskId as string
 
 const loading = ref(true)
 const error = ref('')
-const chartData = ref<{ analyzable: boolean; reason?: string; charts: Record<string, any> } | null>(null)
+const chartData = ref<{
+  analyzable: boolean
+  reason?: string
+  charts: Record<string, any>
+  query_text?: string
+} | null>(null)
 const pageData = ref<{
   items: any[]
   total: number
@@ -110,7 +115,10 @@ const pageData = ref<{
 const currentPage = ref(1)
 
 const pageTitle = computed(() => {
-  // 可以从后端获取原始 query_text，这里先用 taskId 展示
+  // 优先用后端返回的原始用户问题；缺失时回退到 taskId 前 8 位
+  if (chartData.value?.query_text) {
+    return chartData.value.query_text
+  }
   return `查询 #${taskId.slice(0, 8)}`
 })
 
@@ -155,10 +163,10 @@ async function loadData() {
   }
 }
 
-async function handlePageChange(page: number) {
-  currentPage.value = page
+async function handlePageChange(nextPage: number) {
+  currentPage.value = nextPage
   try {
-    const res = await queryPage(taskId, page, 20)
+    const res = await queryPage(taskId, nextPage, 20)
     const page = res.data
     pageData.value = {
       items: page.items,

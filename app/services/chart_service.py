@@ -262,6 +262,14 @@ class ChartAnalyzer:
             series.append({
                 "name": vf,
                 "type": "bar",
+                "barMaxWidth": 40,
+                "label": {
+                    "show": True,
+                    "position": "top",
+                    "formatter": "{c}",
+                    "fontSize": 14,
+                    "color": "#606266",
+                },
                 "data": [self._to_number(row.get(vf)) for row in self.data],
             })
 
@@ -270,8 +278,16 @@ class ChartAnalyzer:
             "x_field": category_field,
             "y_fields": value_fields,
             "data": {
-                "xAxis": {"type": "category", "data": x_data},
-                "yAxis": {"type": "value"},
+                "title": {"text": "柱形图", "left": "center"},
+                "tooltip": {"trigger": "axis"},
+                "legend": {"type": "scroll", "top": 30},
+                "grid": {"left": 70, "right": 50, "bottom": 60, "top": 80},
+                "xAxis": {
+                    "type": "category", "data": x_data,
+                    "name": category_field,
+                    "axisLabel": {"interval": 0},
+                },
+                "yAxis": {"type": "value", "name": "数值"},
                 "series": series,
             },
         }
@@ -287,6 +303,7 @@ class ChartAnalyzer:
             series.append({
                 "name": vf,
                 "type": "line",
+                "smooth": True,
                 "data": [self._to_number(row.get(vf)) for row in self.data],
             })
 
@@ -295,8 +312,12 @@ class ChartAnalyzer:
             "x_field": time_field,
             "y_fields": value_fields,
             "data": {
-                "xAxis": {"type": "category", "data": x_data},
-                "yAxis": {"type": "value"},
+                "title": {"text": "折线图", "left": "center"},
+                "tooltip": {"trigger": "axis"},
+                "legend": {"type": "scroll", "top": 30},
+                "grid": {"left": 60, "right": 30, "bottom": 60, "top": 70},
+                "xAxis": {"type": "category", "data": x_data, "name": time_field},
+                "yAxis": {"type": "value", "name": "数值"},
                 "series": series,
             },
         }
@@ -310,12 +331,44 @@ class ChartAnalyzer:
             {"name": str(row.get(category_field)), "value": self._to_number(row.get(value_field))}
             for row in self.data
         ]
+        total_value = sum(d["value"] for d in pie_data)
 
         return {
             "label": "饼图",
             "category_field": category_field,
             "value_field": value_field,
-            "data": pie_data,
+            "data": {
+                "title": {"text": "饼图", "left": "center"},
+                "tooltip": {"trigger": "item", "formatter": "{b}: {c} ({d}%)"},
+                "legend": {"type": "scroll", "orient": "vertical", "left": "left", "top": "middle"},
+                "graphic": [
+                    {
+                        "type": "text",
+                        "left": 8,
+                        "bottom": 12,
+                        "style": {
+                            "text": f"合计：{total_value:,}",
+                            "textAlign": "left",
+                            "fill": "#303133",
+                            "fontSize": 14,
+                            "fontWeight": "bold",
+                        },
+                    }
+                ],
+                "series": [
+                    {
+                        "name": value_field,
+                        "type": "pie",
+                        "radius": ["30%", "60%"],
+                        "center": ["55%", "52%"],
+                        "data": pie_data,
+                        "label": {
+                            "formatter": "{b}: {d}%",
+                            "fontSize": 12,
+                        },
+                    }
+                ],
+            },
         }
 
     @staticmethod
@@ -348,12 +401,17 @@ class ChartService:
             task_id: 查询任务 ID
 
         返回：
-            {"analyzable": bool, "reason": "..."|null, "charts": {...}}
+            {
+                "analyzable": bool,
+                "reason": "..."|null,
+                "charts": {...},
+                "query_text": "用户原始问题"|null,
+            }
 
         异常：
             ChartAnalysisError: 数据获取或分析失败
         """
-        # 1. 从 chat_message 取 SQL
+        # 1. 从 chat_message 取 SQL + 同 session 下的 user query_text
         async with mysql_client_manager_meta.session_factory() as meta_session:
             chat_repo = ChatMysqlRepository(meta_session)
             msg = await chat_repo.get_by_task_id(task_id)
@@ -374,7 +432,15 @@ class ChartService:
         if violation:
             raise ChartAnalysisError(f"SQL 安全校验失败：{violation.message}")
 
-        # 4. 执行 SQL 获取分析数据（不做 LIMIT，保留完整聚合结果）
+        # 4. 取同 task_id 对应的 user 消息（query_text）
+        user_query_text: str | None = None
+        async with mysql_client_manager_meta.session_factory() as meta_session:
+            user_repo = ChatMysqlRepository(meta_session)
+            user_msg = await user_repo.get_user_query_by_task_id(task_id)
+            if user_msg:
+                user_query_text = user_msg
+
+        # 5. 执行 SQL 获取分析数据（不做 LIMIT，保留完整聚合结果）
         if mysql_client_manager_dw.session_factory is None:
             mysql_client_manager_dw.init()
 
@@ -386,8 +452,15 @@ class ChartService:
                 raise ChartAnalysisError(f"SQL 执行失败：{e}")
 
         if not raw_data:
-            return {"analyzable": False, "reason": "查询结果为空", "charts": {}}
+            return {
+                "analyzable": False,
+                "reason": "查询结果为空",
+                "charts": {},
+                "query_text": user_query_text,
+            }
 
-        # 5. 规则引擎分析
+        # 6. 规则引擎分析
         analyzer = ChartAnalyzer(raw_data)
-        return analyzer.analyze()
+        result = analyzer.analyze()
+        result["query_text"] = user_query_text
+        return result

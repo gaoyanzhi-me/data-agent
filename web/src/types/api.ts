@@ -44,7 +44,18 @@ export interface TaskDetailItem {
 export interface ChartData {
   analyzable: boolean
   reason?: string
-  charts: Record<string, any>
+  charts: Record<string, ChartOption>
+  query_text?: string
+}
+
+/** 单个图表配置（后端 _generate_*_echarts 输出） */
+export interface ChartOption {
+  /** 中文图名（柱形图 / 折线图 / 饼图） */
+  label: string
+  /** 真实 ECharts option，可直接传给 setOption */
+  data: Record<string, any>
+  /** 其它后端附加字段（如 x_field、y_fields、category_field、value_field） */
+  [key: string]: any
 }
 
 /** 查询 SSE 结果 */
