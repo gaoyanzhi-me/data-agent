@@ -31,16 +31,19 @@ class SessionListResponse(BaseModel):
 # ---- 会话详情 ----
 
 class TaskDetailItem(BaseModel):
-    """会话中单轮对话的摘要信息。
+    """会话中单条消息的摘要信息。
 
-    注意：不包含 sql 和 sql_hash 字段。
+    包含 user 和 assistant 两种角色的消息。
+    assistant 消息不包含 sql_text 和 sql_hash，但保留 task_id 占位，
+    前端可通过 assistant 的 task_id 调用 /api/query/page 获取 SQL 数据。
     """
 
     task_id: str = Field(..., description="任务 ID")
-    query_text: str | None = Field(None, description="用户自然语言问题")
+    role: str = Field(..., description="角色：user 或 assistant")
+    query_text: str | None = Field(None, description="用户自然语言问题（role=user 时有值）")
     create_time: int = Field(..., description="创建时间（Unix 时间戳秒）")
-    error: str | None = Field(None, description="错误信息（成功时为 null）")
-    row_count: int | None = Field(None, description="结果总行数")
+    error: str | None = Field(None, description="错误信息（role=assistant 且失败时有值）")
+    row_count: int | None = Field(None, description="结果总行数（role=assistant 且成功时有值）")
 
 
 class SessionDetailResponse(BaseModel):

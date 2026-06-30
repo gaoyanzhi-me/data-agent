@@ -181,46 +181,29 @@ class ChatMysqlRepository:
         return sessions, total
 
     async def get_tasks_by_session(self, session_id: str) -> list[dict]:
-        """按 session_id 获取所有 task 列表，按 create_time ASC 排序。
+        """按 session_id 获取所有消息列表，按 create_time ASC 排序。
 
-        每组 task 包含 user 消息的 query_text 和 assistant 消息的 error/row_count。
-        返回列表中不包含 sql 和 sql_hash 字段。
+        返回所有 user 和 assistant 消息。
+        assistant 消息不包含 sql_text 和 sql_hash，但保留 task_id 占位，
+        方便前端通过 assistant 的 task_id 调用分页接口获取 SQL 数据。
         """
-        # 先取所有 user 消息
-        user_result = await self.session.execute(
+        result = await self.session.execute(
             select(ChatMessageModel)
-            .where(
-                ChatMessageModel.session_id == session_id,
-                ChatMessageModel.role == "user",
-            )
+            .where(ChatMessageModel.session_id == session_id)
             .order_by(ChatMessageModel.create_time.asc())
         )
-        user_msgs = user_result.scalars().all()
-
-        # 取 task_id 列表
-        task_ids = [m.task_id for m in user_msgs]
-
-        # 批量取对应的 assistant 消息
-        assist_map: dict[str, ChatMessageModel] = {}
-        if task_ids:
-            assist_result = await self.session.execute(
-                select(ChatMessageModel).where(
-                    ChatMessageModel.task_id.in_(task_ids),
-                    ChatMessageModel.role == "assistant",
-                )
-            )
-            for m in assist_result.scalars().all():
-                assist_map[m.task_id] = m
+        messages = result.scalars().all()
 
         tasks = []
-        for user_msg in user_msgs:
-            assist_msg = assist_map.get(user_msg.task_id)
+        for msg in messages:
+            is_user = msg.role == "user"
             tasks.append({
-                "task_id": user_msg.task_id,
-                "query_text": user_msg.query_text,
-                "create_time": user_msg.create_time,
-                "error": assist_msg.error if assist_msg else None,
-                "row_count": assist_msg.row_count if assist_msg else None,
+                "task_id": msg.task_id,
+                "role": msg.role,
+                "create_time": msg.create_time,
+                "query_text": msg.query_text if is_user else None,
+                "error": None if is_user else msg.error,
+                "row_count": None if is_user else msg.row_count,
             })
 
         return tasks

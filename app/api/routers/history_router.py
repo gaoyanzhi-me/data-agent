@@ -15,7 +15,6 @@ from app.api.schemas.history_schema import (
     DeleteTaskResponse,
     DeleteSessionResponse,
     SessionDetailResponse,
-    SessionListResponse,
     SessionListItem,
     TaskDetailItem,
 )
@@ -77,8 +76,9 @@ async def list_sessions(
 async def get_session_detail(session_id: str):
     """根据 session_id 获取会话详情。
 
-    返回该会话下的所有 task，按创建时间升序排列（最早的在最上面）。
-    每条 task 不包含 sql 和 sql_hash 字段。
+    返回该会话下的所有消息（user + assistant），按创建时间升序排列。
+    assistant 消息不包含 sql_text 和 sql_hash，但保留 task_id 占位，
+    前端可通过 assistant 的 task_id 调用 /api/query/page 获取 SQL 数据。
 
     参数：
         session_id: 会话标识符（前端管理的 session_id）

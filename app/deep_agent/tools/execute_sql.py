@@ -33,7 +33,6 @@ from app.deep_agent.prompts import FIX_SQL_PROMPT
 from app.repositories.mysql.dw_mysql_repository import DwMySQLRepository
 from skills.nl2sql.scripts.sql_rules import check_non_select_statement
 
-
 # ============================================================
 # 进程级缓存 — execute_sql 结果 → QueryService._map_event 读取
 # ============================================================

@@ -120,7 +120,10 @@ class ChartAnalyzer:
         total_count = len(values)
 
         # 非数值 + 唯一值 2-50 → CATEGORY
-        if 2 <= unique_count <= 50 and unique_count <= total_count * 0.8:
+        # 注：不再要求 unique_count <= total_count * 0.8
+        # 原因：GROUP BY 聚合结果的维度列必然 100% 唯一，
+        #       80% 阈值会把所有聚合维度误判为 TEXT
+        if 2 <= unique_count <= 50:
             return ColumnType.CATEGORY
 
         # 其余 → TEXT

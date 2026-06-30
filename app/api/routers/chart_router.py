@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.api.schemas.chart_schema import ChartRequest, ChartResponse
+from app.api.schemas.chart_schema import ChartRequest
 from app.api.schemas.result_schema import Result
 from app.services.chart_service import ChartAnalysisError, ChartService
 

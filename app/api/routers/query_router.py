@@ -17,12 +17,11 @@ Phase 5 改造：
 from __future__ import annotations
 
 import hashlib
+import math
 
 from fastapi import APIRouter, HTTPException, Query as QueryParam
 from pydantic import BaseModel, Field
 from starlette.responses import StreamingResponse
-
-import math
 
 from app.api.schemas.query_schema import QuerySchema
 from app.api.schemas.result_schema import PageResult, Result
