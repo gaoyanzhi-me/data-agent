@@ -24,41 +24,78 @@
 
 ```
 data_agent/
-├── main.py                     # FastAPI 应用入口
-├── pyproject.toml              # 依赖配置 (uv)
+├── main.py                          # FastAPI 应用入口
+├── pyproject.toml                   # 依赖配置 (uv)
 ├── conf/
-│   ├── app_config.yaml         # 服务配置（DB/Qdrant/ES/LLM/Embedding）
-│   └── meta_config.yaml        # 表/字段/指标定义
+│   ├── app_config.yaml              # 服务配置（DB/Qdrant/ES/LLM/Embedding）
+│   └── meta_config.yaml             # 表/字段/指标定义
 ├── app/
-│   ├── api/                    # API 层
-│   │   ├── routers/            # query_router / chart_router / history_router
-│   │   └── schemas/            # Pydantic 请求/响应模型
-│   ├── deep_agent/             # Deep Agents 核心
-│   │   ├── agent.py            # Agent 工厂函数
-│   │   ├── prompts.py          # System Prompt 模板
-│   │   ├── tools/              # 7 个工具（关键词/字段/取值/指标检索、SQL执行等）
-│   │   └── sub_agents/         # 3 个 Sub-Agent（字段召回/指标召回/SQL生成）
-│   ├── services/               # 业务服务层
-│   │   ├── query_service.py    # Deep Agent 编排 + SSE 事件映射
-│   │   ├── chart_service.py    # 图表分析服务（规则引擎 + ECharts 数据生成）
+│   ├── api/                         # API 层
+│   │   ├── routers/                 # query_router / chart_router / history_router
+│   │   └── schemas/                 # Pydantic 请求/响应模型
+│   ├── deep_agent/                  # Deep Agents 核心
+│   │   ├── agent.py                 # Agent 工厂函数
+│   │   ├── config.py                # Agent 配置（模型/turns/限流等）
+│   │   ├── prompts.py               # System Prompt 模板
+│   │   ├── tools/                   # 5 个工具（关键词/取值检索/表结构/环境信息/SQL执行）
+│   │   └── sub_agents/              # 3 个 Sub-Agent（字段召回/指标召回/SQL生成）
+│   ├── services/                    # 业务服务层
+│   │   ├── query_service.py         # Deep Agent 编排 + SSE 事件映射
+│   │   ├── chart_service.py         # 图表分析服务（规则引擎 + ECharts 数据生成）
 │   │   └── meta_knowledge_service.py  # 知识库构建
-│   ├── repositories/           # 数据访问层 (MySQL/Qdrant/ES)
-│   ├── models/                 # 数据模型 (ORM/Payload)
-│   ├── clients/                # 客户端管理器 (ES/Qdrant/MySQL/Embedding/LLM)
-│   ├── conf/                   # 配置加载模块
-│   ├── core/                   # 日志 / 请求上下文 / 生命周期
+│   ├── repositories/                # 数据访问层 (MySQL/Qdrant/ES)
+│   ├── models/                      # 数据模型 (ORM/Qdrant/ES)
+│   ├── clients/                     # 客户端管理器 (ES/Qdrant/MySQL/Embedding/LLM)
+│   ├── conf/                        # 配置加载模块
+│   ├── core/                        # 日志 / 请求上下文 / 生命周期
+│   ├── utils/                       # 工具函数（UUID 生成等）
 │   └── scripts/
 │       └── build_meta_knowledge.py  # 知识库构建脚本
-├── web/                        # Vue3 前端项目
+├── skills/                          # Agent 渐进式加载的行为策略
+│   ├── nl2sql/                      # NL2SQL 检索与 SQL 生成规范
+│   │   ├── SKILL.md                 # 技能文档（检索引擎选择/字段过滤/指标匹配/SQL规范）
+│   │   └── scripts/sql_rules.py     # SQL 安全校验与清洗程序
+│   └── sql-quality/                 # SQL 质量保障技能
+│       └── SKILL.md                 # 错误诊断/修复/重试策略/安全检查
+├── web/                             # Vue3 前端项目
 │   ├── src/
-│   │   ├── views/              # 页面（ChatView / ChartView / LoginView / HistoryView）
-│   │   ├── components/         # 组件（SessionList / ChatMessage / ChatInput / ResultTable / ChartGrid）
-│   │   ├── stores/             # Pinia 状态管理
-│   │   ├── api/                # axios 封装
-│   │   └── router/             # Vue Router
+│   │   ├── views/                   # 页面（ChatView / ChartView / LoginView / HistoryView / SessionDetailView）
+│   │   ├── components/              # 组件（SessionList / ChatMessage / ChatInput / ResultTable /
+│   │   │                            #        ChartGrid / ChartConfigPanel / LineChartPanel / PieChartPanel）
+│   │   ├── stores/                  # Pinia 状态管理
+│   │   ├── api/                     # axios 封装
+│   │   ├── router/                  # Vue Router
+│   │   ├── types/                   # TypeScript 类型定义
+│   │   └── utils/                   # 工具函数（Markdown 渲染等）
 │   ├── vite.config.ts
 │   └── package.json
-└── test/
+├── scripts/
+│   └── migrate_chat.sql             # 数据库迁移脚本
+├── test/
+│   ├── test_deep_agent/             # Deep Agent 测试套件
+│   │   ├── test_agent.py            # Agent 集成测试
+│   │   ├── test_tools.py            # 工具单元测试
+│   │   ├── test_integration.py      # 端到端集成测试
+│   │   ├── test_stress.py           # 压力测试
+│   │   └── test_skills.py           # 技能测试
+│   ├── plan/                        # Plan+Build 备选方案
+│   │   ├── plan_sql.py              # SQL 计划生成
+│   │   └── build_sql.py             # SQL 拼接执行
+│   ├── simple_agent_test.py         # 简单 Agent 快速测试
+│   └── debug_agent.py               # Agent 调试工具
+└── docs/                            # 设计文档
+    ├── architecture.svg             # 系统架构图
+    ├── data_agent → Deep Agents 改造可行性分析报告.md
+    ├── data_agent → Deep Agents 设计讲解.md
+    ├── data_agent 查询 分页 图表 API 最终设计方案.md
+    ├── 前端页面设计文档.md
+    ├── 历史对话 API 设计文档.md
+    ├── 历史对话 API 实现计划.md
+    ├── 数据可视化能力评估与设计方案（v4）.md
+    ├── 柱形图设计规则.md
+    ├── 饼图设计规则.md
+    ├── 折线图设计规则.md
+    └── sql_generation_comparison.md
 ```
 
 ## 快速开始
@@ -73,7 +110,7 @@ data_agent/
 | Qdrant | 6333 | 向量数据库 |
 | Elasticsearch | 9200 | 全文搜索（需安装 ik 分词插件） |
 | HuggingFace TGI/TEI | 8081 | Embedding 服务 |
-| DeepSeek API | — | LLM 推理（SiliconFlow 兼容接口） |
+| DeepSeek API | — | LLM 推理（api.deepseek.com） |
 
 ### 1. 安装后端依赖
 
@@ -84,6 +121,16 @@ uv sync
 ### 2. 修改配置
 
 编辑 `conf/app_config.yaml`，填入实际的数据库连接信息、Qdrant/ES 地址和 LLM API Key。
+
+```yaml
+# LLM 配置（支持 DeepSeek 直连 / 硅基流动 / 小米 Mimo）
+llm:
+  openai_api_base: https://api.deepseek.com
+  main_model_name: deepseek-v4-pro
+  fast_model_name: deepseek-v4-flash
+  api_key: sk-your-key-here
+  temperature: 0.0
+```
 
 ### 3. 构建知识库
 
@@ -126,7 +173,7 @@ FastAPI 启动时自动检测 `web/dist/`，如果存在则直接 serve 静态�
 
 ### Deep Agent 协作模式
 
-项目使用 Deep Agents 框架，通过 **主 Agent + 3 个 Sub-Agent** 协作完成 NL2SQL 任务：
+项目使用 Deep Agents 框架，通过 **主 Agent + 3 个 Sub-Agent** 协作完成 NL2SQL 任务，并加载两个 Skills 做行为策略增强：
 
 ```
 用户自然语言 query
@@ -135,26 +182,28 @@ FastAPI 启动时自动检测 `web/dist/`，如果存在则直接 serve 静态�
 ┌─── 主 Agent (DeepSeek-V4-Pro) ──────────────────────────────┐
 │   理解用户意图，编排工具调用，决策 SQL 执行                     │
 │                                                              │
-│   关键工具（7个）：                                            │
+│   关键工具（5 个）：                                           │
 │   ├─ extract_keywords    → LLM 提取业务关键词                 │
-│   ├─ search_columns      → Qdrant 向量召回字段                │
-│   ├─ search_metrics      → Qdrant 向量召回指标                │
 │   ├─ search_values       → ES 全文检索字段取值                │
 │   ├─ get_table_schema    → 获取表结构上下文                   │
 │   ├─ get_db_context      → 注入日期/数据库版本等环境信息       │
-│   └─ execute_sql         → 安全校验 + EXPLAIN + 执行 + 缓存   │
+│   └─ execute_sql         → 安全检查 + EXPLAIN + 人工审批       │
 │                                                              │
-│   Sub-Agent（3个，使用 DeepSeek-V4-Flash）：                    │
-│   ├─ column_recaller     → 字段语义检索（多路扩展）            │
-│   ├─ metric_recaller     → 指标语义检索（多路扩展）            │
-│   └─ sql_generator       → 基于上下文生成 SQL                  │
+│   Sub-Agent（3 个，使用 DeepSeek-V4-Flash）：                  │
+│   ├─ column-recaller     → 字段语义检索（多路扩展）            │
+│   ├─ metric-recaller     → 指标语义检索（多路扩展）            │
+│   └─ sql-generator       → 基于上下文生成 SQL                  │
+│                                                              │
+│   Skills（2 个，渐进式加载的行为策略）：                         │
+│   ├─ nl2sql              → 检索策略/字段过滤/指标匹配/SQL规范   │
+│   └─ sql-quality         → 错误诊断/修复/重试策略/安全检查      │
 └──────────────────────────────────────────────────────────────┘
     │
     ▼
 SSE 流式输出（stage 进度 + result 数据）
 ```
 
-> 主 Agent 使用 Pro 模型处理复杂推理，Sub-Agent 使用 Flash 模型降低延迟和成本。
+> 主 Agent 使用 Pro 模型处理复杂推理，Sub-Agent 使用 Flash 模型降低延迟和成本。Skills 作为 Agent 的行为策略指南，在 Agent 创建时渐进式加载到上下文中。
 
 ### 查询 → 分页 → 图表 完整链路
 
@@ -173,16 +222,15 @@ POST /api/talk/query  ← 自然语言查询（SSE 流式返回首页 20 条 + s
 | 方法 | 路径 | 用途 |
 |------|------|------|
 | POST | `/api/talk/query` | 自然语言查询（SSE 流式） |
-| GET | `/api/talk/query/stream` | 流式查询（GET 参数方式，备用） |
 | GET | `/api/talk/query/page` | 分页翻页 |
-| POST | `/api/talk/query/approve` | 人在回路审批 |
+| POST | `/api/talk/query/approve` | 人在回路审批（execute_sql） |
 
 **POST /api/talk/query 请求体：**
 
 ```json
 {
   "query": "上月华东区 GMV 是多少",
-  "session_id": "sess_a1b2c3"  // 可选，首次查询不需要传
+  "session_id": "sess_a1b2c3"
 }
 ```
 
@@ -225,12 +273,13 @@ data: {"result": {"session_id":"sess_a1b2c3","task_id":"task_d4e5f6","result_jso
   "analyzable": true,
   "charts": {
     "bar": { "label": "柱形图", "x_field": "地区", "y_fields": ["GMV"], "data": {...} },
-    "pie": { "label": "饼图", "category_field": "地区", "value_field": "GMV", "data": [...] }
+    "pie": { "label": "饼图", "category_field": "地区", "value_field": "GMV", "data": [...] },
+    "line": { "label": "折线图", "x_field": "月份", "y_fields": ["GMV"], "data": {...} }
   }
 }
 ```
 
-图表类型由**纯规则引擎**判定（不用 LLM）：柱形图（类别+数值）、折线图（时间+数值）、饼图（类别+数值）。
+图表类型由**纯规则引擎**判定（不用 LLM）：柱形图（类别+数值）、折线图（时间+数值）、饼图（类别+数值），分别对应前端的 ChartConfigPanel、LineChartPanel、PieChartPanel 组件。
 
 ### 历史对话
 
@@ -252,11 +301,12 @@ db_dw:            # 数据仓库连接（dw 库）
 qdrant:           # Qdrant 连接（embedding_size: 1024）
 embedding:        # Embedding 服务连接
 es:               # Elasticsearch 连接（index_name: data_agent）
-llm:              # LLM（DeepSeek-V4-Pro 主模型 + V4-Flash 快速模型）
-  openai_api_base
-  main_model_name
-  fast_model_name
+llm:              # LLM 配置
+  openai_api_base   # 支持 DeepSeek 直连 / SiliconFlow / 小米 Mimo
+  main_model_name   # 主 Agent 模型（Pro）
+  fast_model_name   # Sub-Agent 模型（Flash）
   api_key
+  temperature       # 默认 0.0（确定性输出）
 ```
 
 ### meta_config.yaml
@@ -269,11 +319,23 @@ llm:              # LLM（DeepSeek-V4-Pro 主模型 + V4-Flash 快速模型）
 - `measure` — 度量字段
 - `sync: true` — 该字段取值同步到 ES
 
+### Agent 运行时配置（DeepAgentConfig）
+
+```python
+max_turns: 20           # 最大 Agent 循环轮数
+recursion_limit: 150    # LangGraph 图执行步数上限
+interrupt_on: { "execute_sql": True }  # SQL 执行需人工审批
+recall_top_k: 5         # 向量召回结果数
+score_threshold: 0.5    # 相似度阈值
+sub_agent_max_turns: 1  # Sub-Agent 工具调用轮数上限
+```
+
 ## 关键设计决策
 
 - **Deep Agents 框架** — 主 Agent + 3 个 Sub-Agent 协作，替代手动编排的 12 节点 LangGraph 图。主 Agent 用 Pro 模型推理决策，Sub-Agent 用 Flash 模型执行专项任务
+- **Skills 行为策略** — 两个 Skills（nl2sql / sql-quality）作为 Agent 渐进式加载的行为策略，定义检索决策树、字段过滤原则、SQL 生成规范、错误诊断修复流程
 - **混合检索** — 字段/指标用 Qdrant 向量搜索（语义匹配），字段取值用 ES 全文检索（精确匹配），三路并行召回
-- **SQL 安全三层防线** — EXPLAIN 校验 → LLM 自动修复 → check_non_select_statement 拦截非 SELECT 语句
+- **SQL 安全四层防线** — sanitize_sql 清洗不可见字符 → check_non_select 拦截非 SELECT → EXPLAIN 语法校验 → 人工审批确认
 - **默认 LIMITED 返回** — execute_sql 先 COUNT(*) 获取总数，再 LIMIT 20 返回首页数据，通过进程级缓存传递结果给 QueryService
 - **分页按需重查** — 每次分页重新 COUNT(*)，自动更新 row_count，应对底层数据变更
 - **图表纯规则引擎** — 列类型推断（NUMERIC/TIME/CATEGORY/TEXT）+ 图表判定规则，不用 LLM，结果确定
@@ -281,18 +343,29 @@ llm:              # LLM（DeepSeek-V4-Pro 主模型 + V4-Flash 快速模型）
 - **SSE 流式输出** — 整个查询过程实时推送进度，避免长时间等待
 - **对话限制在入口** — API 入口处检查消息数（10 组对话上限），超限直接 429，不消耗 Agent 资源
 - **不带 SQL 的历史** — 历史详情接口排除 sql/sql_hash 字段，防止泄露
+- **人在回路审批** — execute_sql 执行前通过 interrupt_on 机制暂停 Agent，等待用户审批确认后继续
 
 ## 前端页面
 
 | 路由 | 页面 | 说明 |
 |------|------|------|
-| `/login` | LoginView | 模拟登录页（任意用户名密码即可） |
+| `/login` | LoginView | 模拟登录页 |
 | `/` | ChatView | DeepSeek 风格对话页：左侧会话列表 + 右侧对话区 |
 | `/chart/:taskId` | ChartView | 独立图表分析页（新标签打开，ECharts 图表 + 数据明细） |
 | `/history` | HistoryView | 历史对话列表（备用入口） |
 | `/session/:sessionId` | SessionDetailView | 历史会话详情 |
 
 前端技术栈：Vue3 + TypeScript + Vite + Element Plus + ECharts + Pinia + Vue Router
+
+## 图表系统
+
+| 图表类型 | 前端组件 | 适用场景 |
+|---------|---------|---------|
+| 柱形图 | ChartConfigPanel | X 轴分类 + Y 轴数值多选，支持 TopN / dataZoom |
+| 折线图 | LineChartPanel | 时间序列（S1/S2/S3 场景），支持双 Y 轴 / 时间聚合 |
+| 饼图 | PieChartPanel | 类别占比分布 |
+
+图表组件统一使用 ChartGrid 容器渲染，后端 ChartService 通过 ChartAnalyzer / LineChartAnalyzer 规则引擎自动推断图表类型和字段角色。
 
 ## 对话限制
 
@@ -302,6 +375,25 @@ llm:              # LLM（DeepSeek-V4-Pro 主模型 + V4-Flash 快速模型）
 | 首页行数 | 20 条 | execute_sql 默认 LIMIT 20 |
 | 分页上限 | page_size ≤ 100 | 防止单次查询过大 |
 | task_id 有效期 | 24h（预留） | 设计完备，暂不实施 |
+
+## 测试
+
+```bash
+# 运行所有测试
+pytest test/ -v
+
+# 仅运行工具单元测试（不需要外部服务）
+pytest test/test_deep_agent/test_tools.py -v
+
+# 运行 Agent 集成测试（需要外部服务）
+pytest test/test_deep_agent/test_agent.py -v -m e2e
+
+# 运行压力测试
+pytest test/test_deep_agent/test_stress.py -v -m slow
+
+# 快速调试 Agent
+python test/debug_agent.py
+```
 
 ## 开发
 
