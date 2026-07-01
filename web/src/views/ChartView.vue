@@ -6,7 +6,7 @@
         <el-button :icon="ArrowLeft" @click="handleBack" text>返回</el-button>
         <span class="chart-header__divider">|</span>
         <span class="chart-header__title">
-          📊 图表分析 — "{{ pageTitle }}"
+          图表分析 — "{{ pageTitle }}"
         </span>
       </div>
       <span class="chart-header__logo">⚡ 智慧数仓</span>
@@ -36,8 +36,18 @@
         </div>
       </template>
 
-      <!-- 图表区域 -->
+      <!-- 可图表化：配置面板 + 图表 + 数据明细 -->
       <template v-else-if="!loading && chartData?.analyzable">
+        <!-- 配置面板（如果有字段元数据） -->
+        <div class="chart-config-section" v-if="chartData.fields">
+          <ChartConfigPanel
+            :fields="chartData.fields"
+            :config="chartData.config ?? null"
+            @generate="onUserConfig"
+          />
+        </div>
+
+        <!-- 图表区域 -->
         <div class="chart-section">
           <ChartGrid :charts="chartData.charts" />
         </div>
@@ -92,6 +102,8 @@ import { ElMessage } from 'element-plus'
 import { analyzeChart } from '@/api/chart'
 import { queryPage } from '@/api/query'
 import ChartGrid from '@/components/ChartGrid.vue'
+import ChartConfigPanel from '@/components/ChartConfigPanel.vue'
+import type { ChartData, ChartConfig } from '@/types/api'
 
 const route = useRoute()
 const router = useRouter()
@@ -99,12 +111,7 @@ const taskId = route.params.taskId as string
 
 const loading = ref(true)
 const error = ref('')
-const chartData = ref<{
-  analyzable: boolean
-  reason?: string
-  charts: Record<string, any>
-  query_text?: string
-} | null>(null)
+const chartData = ref<ChartData | null>(null)
 const pageData = ref<{
   items: any[]
   total: number
@@ -114,8 +121,10 @@ const pageData = ref<{
 } | null>(null)
 const currentPage = ref(1)
 
+/** 当前用户配置（用于重新请求） */
+const currentUserConfig = ref<ChartConfig | null>(null)
+
 const pageTitle = computed(() => {
-  // 优先用后端返回的原始用户问题；缺失时回退到 taskId 前 8 位
   if (chartData.value?.query_text) {
     return chartData.value.query_text
   }
@@ -133,19 +142,25 @@ onMounted(() => {
   loadData()
 })
 
-async function loadData() {
+async function loadData(config?: ChartConfig | null) {
   loading.value = true
   error.value = ''
   chartData.value = null
-  pageData.value = null
 
   try {
     const [chartRes, pageRes] = await Promise.all([
-      analyzeChart(taskId),
+      analyzeChart({
+        task_id: taskId,
+        chart_config: config || undefined,
+      }),
       queryPage(taskId, currentPage.value, 20),
     ])
 
     chartData.value = chartRes.data
+    if (config) {
+      currentUserConfig.value = config
+    }
+
     const page = pageRes.data
     pageData.value = {
       items: page.items,
@@ -161,6 +176,11 @@ async function loadData() {
   } finally {
     loading.value = false
   }
+}
+
+/** 用户点击配置面板"生成图表" */
+function onUserConfig(config: ChartConfig) {
+  loadData(config)
 }
 
 async function handlePageChange(nextPage: number) {
@@ -257,6 +277,11 @@ function handleBack() {
   font-size: 13px;
   margin-top: 8px;
   text-align: center;
+}
+
+/* 配置面板区域 */
+.chart-config-section {
+  margin-bottom: 24px;
 }
 
 /* 图表区域 */

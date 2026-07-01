@@ -4,12 +4,31 @@
       v-for="(chart, name) in charts"
       :key="name"
       class="chart-grid__item"
+      :class="{
+        'chart-grid__item--pie': chart.meta?.type === 'pie',
+        'chart-grid__item--line': chart.meta?.type === 'line',
+      }"
     >
-      <div class="chart-grid__title">{{ chart.label || CHART_NAME_MAP[name] || name }}</div>
-      <div
-        class="chart-grid__canvas"
-        :ref="(el) => setChartRef(name, el as HTMLElement)"
+      <!-- 饼图：使用 PieChartPanel（自带控制栏 + 统计栏） -->
+      <PieChartPanel
+        v-if="chart.meta?.type === 'pie'"
+        :pie-meta="chart.meta"
+        :pie-option="chart.data"
       />
+      <!-- 折线图 v2：使用 LineChartPanel（自带交互控制） -->
+      <LineChartPanel
+        v-else-if="chart.meta?.type === 'line'"
+        :line-meta="chart.meta"
+        :line-option="chart.data"
+      />
+      <!-- 其他图表：原有渲染方式 -->
+      <template v-else>
+        <div class="chart-grid__title">{{ chart.label || CHART_NAME_MAP[name] || name }}</div>
+        <div
+          class="chart-grid__canvas"
+          :ref="(el) => setChartRef(name, el as HTMLElement)"
+        />
+      </template>
     </div>
   </div>
 </template>
@@ -17,6 +36,8 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import * as echarts from 'echarts'
+import PieChartPanel from '@/components/PieChartPanel.vue'
+import LineChartPanel from '@/components/LineChartPanel.vue'
 import type { ChartOption } from '@/types/api'
 
 interface Props {
@@ -100,6 +121,16 @@ watch(
   border-radius: 8px;
   border: 1px solid #ebeef5;
   overflow: hidden;
+}
+
+/* 饼图容器需要更大的最小宽度来容纳右侧图例 */
+.chart-grid__item--pie {
+  min-width: 620px;
+}
+
+/* 折线图 v2 交互面板需要更多垂直空间 */
+.chart-grid__item--line {
+  min-width: 540px;
 }
 
 .chart-grid__title {

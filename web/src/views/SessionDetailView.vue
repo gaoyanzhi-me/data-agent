@@ -81,11 +81,29 @@
           <!-- 图表区域 -->
           <div v-if="taskCharts[task.task_id]" class="task-chart">
             <div
-              v-for="(chart, chartIdx) in chartList(task.task_id)"
-              :key="chart.key"
-              class="chart-container"
-              :ref="(el) => setChartRef(task.task_id, chartIdx, el)"
-            />
+              v-for="(chart, name) in taskCharts[task.task_id]"
+              :key="name"
+              class="chart-wrapper"
+            >
+              <!-- 饼图：使用 PieChartPanel（自带控制栏 + 统计栏） -->
+              <PieChartPanel
+                v-if="chart.meta?.type === 'pie'"
+                :pie-meta="chart.meta"
+                :pie-option="chart.data"
+              />
+              <!-- 折线图 v2：使用 LineChartPanel（自带交互控制） -->
+              <LineChartPanel
+                v-else-if="chart.meta?.type === 'line'"
+                :line-meta="chart.meta"
+                :line-option="chart.data"
+              />
+              <!-- 其他图表：原有渲染方式 -->
+              <div
+                v-else
+                class="chart-container"
+                :ref="(el) => setChartRef(task.task_id, name, el as HTMLElement)"
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -102,6 +120,8 @@ import * as echarts from 'echarts'
 import { useChatStore } from '@/stores/chat'
 import { queryPage } from '@/api/query'
 import { analyzeChart as analyzeChartApi } from '@/api/chart'
+import PieChartPanel from '@/components/PieChartPanel.vue'
+import LineChartPanel from '@/components/LineChartPanel.vue'
 import type { ChartOption } from '@/types/api'
 
 const store = useChatStore()
@@ -121,19 +141,16 @@ const taskData = reactive<Record<string, any[]>>({})
 const taskColumns = reactive<Record<string, string[]>>({})
 const taskPages = reactive<Record<string, { total: number; page_size: number }>>({})
 const taskCharts = reactive<Record<string, Record<string, ChartOption>>>({})
-const chartInstances: Record<string, echarts.ECharts[]> = {}
+const chartInstances: Record<string, Record<string, echarts.ECharts>> = {}
 
-function setChartRef(taskId: string, idx: number, el: any) {
+function setChartRef(taskId: string, chartName: string, el: HTMLElement | null) {
   if (!el) return
-  if (!chartInstances[taskId]) chartInstances[taskId] = []
-  chartInstances[taskId][idx] = echarts.init(el)
-}
-
-/** 把 charts 字典转成数组（含原 key，方便后续 render 用 label） */
-function chartList(taskId: string): Array<{ key: string; chart: ChartOption }> {
-  const charts = taskCharts[taskId]
-  if (!charts) return []
-  return Object.entries(charts).map(([key, chart]) => ({ key, chart }))
+  if (!chartInstances[taskId]) chartInstances[taskId] = {}
+  // 避免重复初始化（Vue 可能多次调用 ref callback）
+  if (chartInstances[taskId][chartName]) {
+    chartInstances[taskId][chartName].dispose()
+  }
+  chartInstances[taskId][chartName] = echarts.init(el)
 }
 
 onMounted(async () => {
@@ -167,7 +184,7 @@ async function analyzeChart(taskId: string) {
   }
 
   try {
-    const res = await analyzeChartApi(taskId)
+    const res = await analyzeChartApi({ task_id: taskId })
     const chartData = res.data
 
     if (!chartData.analyzable) {
@@ -178,14 +195,15 @@ async function analyzeChart(taskId: string) {
     taskCharts[taskId] = chartData.charts
     await nextTick()
 
-    // 渲染 ECharts
-    for (const [key, chart] of Object.entries(chartData.charts)) {
-      const idx = Object.keys(chartData.charts).indexOf(key)
-      const instance = chartInstances[taskId]?.[idx]
+    // 渲染非交互式图表的 ECharts（饼图/折线图由各自 Panel 组件自行管理）
+    for (const [name, chart] of Object.entries(chartData.charts)) {
+      // 跳过饼图和折线图（由各自 Panel 组件自行渲染）
+      if (chart.meta?.type === 'pie' || chart.meta?.type === 'line') continue
+
+      const instance = chartInstances[taskId]?.[name]
       const option = chart?.data ?? chart
       if (instance) {
         instance.setOption(option as any, true)
-        // 自适应
         setTimeout(() => instance.resize(), 100)
       }
     }
@@ -296,6 +314,15 @@ async function analyzeChart(taskId: string) {
 
 .task-chart {
   margin-top: 16px;
+}
+
+.chart-wrapper {
+  margin-bottom: 16px;
+}
+
+/* 饼图包装器需要更大高度（含控制栏） */
+.chart-wrapper:has(.pie-panel) {
+  min-height: 480px;
 }
 
 .chart-container {
