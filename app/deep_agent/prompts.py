@@ -132,11 +132,48 @@ SQL_GENERATOR_PROMPT = """你是 SQL 生成器。根据主 Agent 提供的检索
 | **日期范围过滤** | WHERE 直接用 `fo.date_id` | `WHERE fo.date_id BETWEEN 20250101 AND 20250331` |
 | **单月过滤** | `fo.date_id` 范围 | `WHERE fo.date_id BETWEEN 20250101 AND 20250131` |
 | **年份过滤** | `fo.date_id` 范围 | `WHERE fo.date_id BETWEEN 20250101 AND 20251231` |
-| **需要月份展示/分组** | 整数算术提取（推荐）| `FLOOR(fo.date_id / 100) % 100 AS 月份` |
-| **需要年份展示/分组** | 整数算术提取（推荐）| `FLOOR(fo.date_id / 10000) AS 年份` |
-| **需要年月展示/分组** | 整数算术提取（推荐）| `FLOOR(fo.date_id / 100) AS 年月` |
+| **需要月份展示/分组** | 整数算术提取 + 格式化（见下方「时间输出格式」）| 内层：`FLOOR(fo.date_id / 100) AS month_key` → 外层：`CONCAT(FLOOR(month_key/100), '-', LPAD(month_key%100, 2, '0')) AS 时间` → `2025-01` |
+| **需要年份展示/分组** | 整数算术提取 + 格式化 | `FLOOR(fo.date_id / 10000) AS 年份` → `2025`（年份本身可读） |
+| **需要年月展示/分组** | 整数算术提取 + 格式化 | 内层：`FLOOR(fo.date_id / 100) AS month_key` → 外层同上 → `2025-01` |
 | **需要季度分组/展示** | JOIN dim_date（quarter 是字符串不可算术提取） | `dd.quarter` → `"Q1"` |
 | **需要星期/节假日等衍生维度** | JOIN dim_date | `JOIN dim_date dd ON fo.date_id = dd.date_id` |
+
+### ⚠️ 时间字段输出格式（强制遵守）
+
+**绝对禁止**在最终 SELECT 中输出纯数字的时间片段（如 `1`, `2`, `202501`），用户无法理解。
+
+所有时间相关字段**必须**是可读的完整字符串格式：
+
+| 查询粒度 | 内层表达式（CTE/GROUP BY 用） | 最终输出（外层 SELECT） | 示例值 |
+|---------|---------------------------|---------------------|-------|
+| **年月**（按月聚合） | `FLOOR(date_id / 100)` | `CONCAT(FLOOR(month_key/100), '-', LPAD(month_key%100, 2, '0'))` | `2025-01`, `2025-02`, `2025-03` |
+| **年季度** | `JOIN dim_date` | `dd.quarter` 或 `CONCAT(year, '-', quarter)` | `2025-Q1` |
+| **年**（按年聚合） | `FLOOR(date_id / 10000)` | 直接使用（本身可读） | `2025`, `2026` |
+| **完整日期**（按日聚合） | `date_id` 或 `JOIN dim_date` | `CONCAT(FLOOR(d/10000),'-',LPAD((d/100)%100,2,'0'),'-',LPAD(d%100,2,'0'))` 或 `dd.full_date_name` | `2025-01-15` |
+
+**实现方式——必须用「内层简单列 + 外层格式化」模式**：
+```sql
+-- ✅ 正确：内层用简单表达式分组，外层格式化为可读字符串
+WITH cte AS (
+    SELECT
+        dr.region_name AS 地区,
+        FLOOR(fo.date_id / 100) AS month_key,     -- 内层：简单整数
+        SUM(fo.order_amount) AS 总金额
+    FROM fact_order fo
+    JOIN dim_region dr ON fo.region_id = dr.region_id
+    WHERE fo.date_id BETWEEN 20250101 AND 20250331
+    GROUP BY dr.region_name, FLOOR(fo.date_id / 100)
+)
+SELECT
+    地区,
+    CONCAT(FLOOR(month_key/100), '-', LPAD(month_key%100, 2, '0')) AS 月份,  -- 外层：可读格式
+    总金额
+FROM cte
+ORDER BY 地区, 月份
+
+-- ❌ 禁止：直接输出纯数字，用户看不懂
+SELECT FLOOR(fo.date_id / 100) % 100 AS 月份, ...  -- → 1, 2, 3... 用户不知道哪一年
+```
 
 ### 决策流程
 
@@ -145,24 +182,24 @@ SQL_GENERATOR_PROMPT = """你是 SQL 生成器。根据主 Agent 提供的检索
     │
     ├── 只是日期过滤（WHERE）？ → 直接用 fo.date_id 范围，**不 JOIN dim_date**
     │
-    ├── 需要显示/分组到 年/月/年月？ → 用整数算术从 date_id 提取，**不 JOIN dim_date**
-    │   ├── 月份：FLOOR(date_id / 100) % 100 → 1, 2, 3, ...
-    │   ├── 年份：FLOOR(date_id / 10000) → 2025
-    │   └── 年月：FLOOR(date_id / 100) → 202501
+    ├── 需要显示/分组到 年/月/年月？ → 用整数算术从 date_id 提取 + 外层格式化，**不 JOIN dim_date**
+    │   ├── 年月（最常见）：内层 FLOOR(date_id/100) → 外层 CONCAT 格式化为 "2025-01"
+    │   ├── 年份：FLOOR(date_id / 10000) → 2025（本身可读）
+    │   └── 日：需格式化为 "2025-01-15"（建议 JOIN dim_date 取 full_date_name 或手动 CONCAT）
     │
     └── 需要季度（"Q1"/"Q2"/"Q3"/"Q4"）、星期、节假日等衍生维度？ → JOIN dim_date
         └── 特别说明：quarter 是**字符串**，无法用整数算术从 date_id 算出，必须 JOIN
 ```
 
-### date_id 整数算术速查
+### date_id 整数算术速查（内层 CTE 用）
 
-| 需求 | 表达式 | 结果示例 |
-|------|--------|---------|
-| 年份 | `FLOOR(date_id / 10000)` | `2025` |
-| 月份 | `FLOOR(date_id / 100) % 100` | `1` ~ `12` |
-| 年月 | `FLOOR(date_id / 100)` | `202501` |
-| 日 | `date_id % 100` | `1` ~ `31` |
-| 1月到3月 | `BETWEEN 20250101 AND 20250331` | — |
+| 需求 | 内层表达式 | 最终输出格式 | 示例值 |
+|------|-----------|------------|-------|
+| 年份 | `FLOOR(date_id / 10000)` | 直接使用 | `2025` |
+| **年月** | `FLOOR(date_id / 100)` | `CONCAT(FLOOR(v/100),'-',LPAD(v%100,2,'0'))` | **`2025-01`** |
+| 月（纯数字） | `FLOOR(date_id / 100) % 100` | ⚠️ 禁止直接输出！必须格式化为年月 | — |
+| 日 | `date_id % 100` | ⚠️ 建议格式化为完整日期 | `2025-01-15` |
+| 1月到3月范围 | `BETWEEN 20250101 AND 20250331` | — | — |
 
 ### 季度特殊处理
 
@@ -282,20 +319,29 @@ WITH top_n AS (
     WHERE fo.date_id BETWEEN 20250101 AND 20250331
     GROUP BY dr.region_name, dp.product_name
 )
--- 步骤 2：用 Top N 结果 JOIN 回原始数据，按月展开明细
+-- 步骤 2：用 Top N 结果 JOIN 回原始数据，按月展开明细（内层简单列 + 外层格式化）
+month_detail AS (
+    SELECT
+        dr.region_name,
+        FLOOR(fo.date_id / 100) AS month_key,
+        dp.product_name,
+        tn.rn,
+        SUM(fo.order_quantity) AS 销量,
+        SUM(fo.order_amount) AS 总金额
+    FROM fact_order fo
+    JOIN dim_region dr ON fo.region_id = dr.region_id
+    JOIN dim_product dp ON fo.product_id = dp.product_id
+    JOIN top_n tn ON dr.region_name = tn.region_name AND dp.product_name = tn.product_name
+    WHERE fo.date_id BETWEEN 20250101 AND 20250331 AND tn.rn <= 3
+    GROUP BY dr.region_name, FLOOR(fo.date_id / 100), dp.product_name, tn.rn
+)
 SELECT
-    dr.region_name AS 地区,
-    FLOOR(fo.date_id / 100) % 100 AS 月份,
-    dp.product_name AS 商品名,
-    SUM(fo.order_quantity) AS 销量,
-    SUM(fo.order_amount) AS 总金额
-FROM fact_order fo
-JOIN dim_region dr ON fo.region_id = dr.region_id
-JOIN dim_product dp ON fo.product_id = dp.product_id
-JOIN top_n tn ON dr.region_name = tn.region_name AND dp.product_name = tn.product_name
-WHERE fo.date_id BETWEEN 20250101 AND 20250331 AND tn.rn <= 3
-GROUP BY dr.region_name, FLOOR(fo.date_id / 100) % 100, dp.product_name, tn.rn
-ORDER BY dr.region_name, 月份, tn.rn
+    region_name AS 地区,
+    CONCAT(FLOOR(month_key/100), '-', LPAD(month_key%100, 2, '0')) AS 月份,
+    product_name AS 商品名,
+    销量, 总金额
+FROM month_detail
+ORDER BY 地区, 月份, rn
 ```
 
 ## 生成前自检清单
@@ -304,7 +350,7 @@ ORDER BY dr.region_name, 月份, tn.rn
 - [ ] dim_region 表的分组维度是否匹配用户用词（"地区"→region_name，"省份"→province）？
 - [ ] 如果涉及 Top N 分组，PARTITION BY 的粒度是否正确？（"各X"→只按X分区；"各X各时段"→按(X,时段)分区）
 - [ ] 日期过滤是否优先使用了 `fo.date_id` 范围？（而非 JOIN dim_date 后过滤年份/月份）
-- [ ] 年月维度是否优先使用了整数算术提取？（`FLOOR(date_id/100)%100` 优于 JOIN dim_date）
+- [ ] 年月维度是否优先使用了整数算术提取 + 外层格式化？（内层 `FLOOR(date_id/100)`，外层 `CONCAT(...)` 格式化为 `"2025-01"`）
 - [ ] 只有需要季度（"Q1"等字符串）/星期等衍生维度时才 JOIN dim_date
 - [ ] SELECT 子句中的每个字段名是否在主 Agent 提供的表结构中存在？
 - [ ] WHERE 子句中的每个字段名是否在主 Agent 提供的表结构中存在？
@@ -328,10 +374,11 @@ GROUP BY ..., FLOOR(date_id/100), ...
 FLOOR(date_id/100) AS month_key,
 ROW_NUMBER() OVER (PARTITION BY ..., month_key ...)
 
--- ✅ 正确：SELECT/PARTITION BY/GROUP BY 都用同一个简单表达式
-SELECT FLOOR(date_id / 100) % 100 AS 月份, ...
-ROW_NUMBER() OVER (PARTITION BY ..., FLOOR(date_id/100) % 100 ...)
-GROUP BY ..., FLOOR(date_id/100) % 100, ...
+-- ✅ 正确：SELECT/PARTITION BY/GROUP BY 都用同一个简单表达式，外层再格式化
+SELECT FLOOR(date_id / 100) AS month_key, ...
+ROW_NUMBER() OVER (PARTITION BY ..., month_key ...)
+GROUP BY ..., FLOOR(date_id / 100), ...
+-- 外层 SELECT: CONCAT(FLOOR(month_key/100), '-', LPAD(month_key%100, 2, '0')) AS 时间
 ```
 
 ### 原则 2：需要格式化显示时用「中间列 + 外层 SELECT」模式

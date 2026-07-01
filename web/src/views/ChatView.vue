@@ -113,35 +113,37 @@ async function handleSelectSession(sessionId: string) {
   try {
     await store.fetchSessionDetail(sessionId)
     if (store.currentSession) {
+      // 构建 messages 列表，同时在 assistant 消息上携带 row_count 元信息
       messages.value = store.currentSession.tasks.map((t: TaskDetailItem) => ({
         role: t.role as 'user' | 'assistant',
         content: t.query_text || '',
         error: t.error || undefined,
         taskId: t.task_id,
+        _rowCount: t.role === 'assistant' ? (t.row_count ?? 0) : 0,
       }))
-      const lastAssistant = store.currentSession.tasks
-        .filter((t: TaskDetailItem) => t.role === 'assistant' && t.task_id)
-        .pop()
-      if (lastAssistant) {
-        await loadTaskData(lastAssistant.task_id)
-      }
+      // 并行加载所有有查询结果的 assistant 任务数据
+      const assistantMsgs = messages.value.filter(
+        (m) => m.role === 'assistant' && m.taskId && (m as any)._rowCount > 0
+      )
+      await Promise.all(assistantMsgs.map((msg) => loadTaskData(msg.taskId!, msg)))
     }
   } catch (err: any) {
     ElMessage.error('加载会话失败: ' + (err.message || '未知错误'))
   }
 }
 
-async function loadTaskData(taskId: string) {
+async function loadTaskData(taskId: string, targetMsg?: ChatMessageData) {
   try {
     const res = await queryPage(taskId, 1, 20)
     const pageData = res.data
-    const lastAi = [...messages.value].reverse().find((m) => m.role === 'assistant')
-    if (lastAi) {
-      lastAi.resultData = pageData.items
+    // 优先使用指定的消息对象，否则回退到最后一个 assistant（兼容 SSE 实时场景）
+    const ai = targetMsg || [...messages.value].reverse().find((m) => m.role === 'assistant')
+    if (ai) {
+      ai.resultData = pageData.items
       if (pageData.items.length > 0) {
-        lastAi.resultColumns = Object.keys(pageData.items[0])
+        ai.resultColumns = Object.keys(pageData.items[0])
       }
-      lastAi.pageInfo = {
+      ai.pageInfo = {
         total: pageData.total,
         page: pageData.page,
         page_size: pageData.page_size,

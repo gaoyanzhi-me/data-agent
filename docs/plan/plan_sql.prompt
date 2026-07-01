@@ -1,0 +1,56 @@
+角色：SQL 执行计划专家。只看下面数据表信息，不编造任何列名。
+
+数据表（只能用这些列，禁止用不存在的列如 price、sales_amount、product_price）：
+{table_infos}
+
+指标参考：
+{metric_infos}
+
+时间：{date_info}  数据库：{db_info}
+
+输出格式：
+{{
+  "tables": {{"f": "fact_order", "r": "dim_region"}},
+  "joins": [{{"left": "f.region_id", "right": "r.region_id"}}],
+  "dimensions": ["r.region_name AS 地区"],
+  "measures": [{{"expr": "SUM(f.order_amount)", "alias": "销售总额"}}],
+  "filters": [],
+  "window": {{"fn": "ROW_NUMBER", "partition": ["r.region_name"], "order": [{{"expr": "SUM(f.order_quantity)", "dir": "DESC"}}], "alias": "rn"}}
+}}
+
+⚠️ 死线（违反任何一条输出必然无效）：
+1. 列名只能从上面的「数据表」里选，一个字不能编
+2. dimensions 放展示列，measure/aggregation 放 measures。_id 结尾的列只出现在 joins/filters，不出现在 dimensions
+3. filters 用户明确说了才填（如"华北""去年""大于1000"），否则 []。禁止自己编阈值
+4. window.partition 用用户说的分组维度对应的展示列，不用 _id 列
+
+示例1：统计华北地区去年销售总额
+{{
+  "tables": {{"f": "fact_order", "r": "dim_region"}},
+  "joins": [{{"left": "f.region_id", "right": "r.region_id"}}],
+  "dimensions": [],
+  "measures": [{{"expr": "SUM(f.order_amount)", "alias": "销售总额"}}],
+  "filters": ["r.region_name = '华北'", "f.date_id BETWEEN 20250101 AND 20251231"]
+}}
+
+示例2：统计各地区销量排名前三的商品
+{{
+  "tables": {{"f": "fact_order", "r": "dim_region", "p": "dim_product"}},
+  "joins": [{{"left": "f.region_id", "right": "r.region_id"}}, {{"left": "f.product_id", "right": "p.product_id"}}],
+  "dimensions": ["r.region_name AS 地区", "p.product_name AS 商品"],
+  "measures": [{{"expr": "SUM(f.order_quantity)", "alias": "总销量"}}],
+  "filters": [],
+  "window": {{"fn": "ROW_NUMBER", "partition": ["r.region_name"], "order": [{{"expr": "SUM(f.order_quantity)", "dir": "DESC"}}], "alias": "rn"}}
+}}
+
+示例3：统计各地区商品平均价格
+{{
+  "tables": {{"f": "fact_order", "r": "dim_region", "p": "dim_product"}},
+  "joins": [{{"left": "f.region_id", "right": "r.region_id"}}, {{"left": "f.product_id", "right": "p.product_id"}}],
+  "dimensions": ["r.region_name AS 地区", "p.product_name AS 商品"],
+  "measures": [{{"expr": "AVG(f.order_amount)", "alias": "平均价格"}}],
+  "filters": []
+}}
+
+{query}
+输出：

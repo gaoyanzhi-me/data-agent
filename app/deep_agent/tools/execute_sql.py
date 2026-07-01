@@ -32,7 +32,7 @@ def _to_json_safe(value: Any) -> Any:
 
     前端只做展示，不做数值运算，所以：
     - Decimal → str：保留原始精度，零丢失（如 "132", "12345.67", "0.10"）
-    - date/datetime/time → ISO 格式字符串
+    - date/datetime/time → 中文化格式（date: YYYY-MM-DD, datetime: YYYY-MM-DD HH:MM:SS, time: HH:MM:SS）
     - bytes → utf-8 解码字符串（失败时回退 repr）
     - 其他类型保持不变
     """
@@ -40,8 +40,12 @@ def _to_json_safe(value: Any) -> Any:
         return None
     if isinstance(value, Decimal):
         return str(value)
-    if isinstance(value, (datetime, date, time)):
-        return value.isoformat()
+    if isinstance(value, datetime):
+        return value.strftime('%Y-%m-%d %H:%M:%S')
+    if isinstance(value, date):
+        return value.strftime('%Y-%m-%d')
+    if isinstance(value, time):
+        return value.strftime('%H:%M:%S')
     if isinstance(value, bytes):
         try:
             return value.decode("utf-8")
