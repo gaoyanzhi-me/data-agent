@@ -137,6 +137,24 @@ class ChatMysqlRepository:
             create_time=now + 1,
         ))
 
+    async def save_empty_session(self, session_id: str, title: str) -> None:
+        """预保存 chat_session 行（在消息尚未准备好时调用）。
+
+        用于新会话场景：SSE 结果下发前 session 已入库，前端刷新侧边栏能立即看到。
+        幂等：session 已存在时跳过。
+        """
+        now = int(time.time())
+        result = await self.session.execute(
+            select(ChatSessionModel.id).where(ChatSessionModel.session_id == session_id)
+        )
+        if result.scalars().first() is None:
+            self.session.add(ChatSessionModel(
+                id=str(uuid4()),
+                session_id=session_id,
+                title=title[:500],
+                create_time=now,
+            ))
+
     async def session_exists(self, session_id: str) -> bool:
         """检查 session 是否已存在（按 session_id 查询，非主键 id）。"""
         result = await self.session.execute(

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import uuid
 
 from fastapi import APIRouter, HTTPException, Query as QueryParam
 from pydantic import BaseModel, Field
@@ -69,6 +70,15 @@ async def query(body: QuerySchema):
     """
     user_session_id = body.session_id
 
+    # 预生成 session_id + 提前入库（新会话必须等 SSE 流下发前就存在于 DB，
+    #   否则前端收到 result 后调用 fetchSessions() 会因竞态拿不到这条记录）
+    if not user_session_id:
+        user_session_id = f"sess_{uuid.uuid4().hex[:12]}"
+        async with mysql_client_manager_meta.session_factory() as meta_session:
+            async with meta_session.begin():
+                chat_repo = ChatMysqlRepository(meta_session)
+                await chat_repo.save_empty_session(user_session_id, body.query)
+
     # Phase 4: 入口处检查对话数量限制
     if user_session_id:
         async with mysql_client_manager_meta.session_factory() as meta_session:
@@ -89,7 +99,7 @@ async def query(body: QuerySchema):
         # 流式输出 Agent 事件
         async for sse_line in query_service.query(
                 body.query,
-                session_id=user_session_id or "",
+                session_id=user_session_id,
         ):
             yield sse_line
 
