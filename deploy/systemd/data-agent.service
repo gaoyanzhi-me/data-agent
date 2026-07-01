@@ -16,9 +16,9 @@ ExecStartPre=-/usr/bin/docker rm data-agent
 ExecStart=/usr/bin/docker run \
     --name data-agent \
     --restart=always \
-    --env-file /opt/data_agent/.env \
+    --env-file /opt/data-agent/.env \
     -p 8000:8000 \
-    -v /opt/data_agent/logs:/app/logs \
+    -v /opt/data-agent/logs:/app/logs \
     data-agent:latest
 
 # 停止
