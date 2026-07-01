@@ -9,9 +9,12 @@ FROM node:22-alpine AS frontend-builder
 
 WORKDIR /app/web
 
+# npm 镜像源（可选，国内部署推荐）
+ARG NPM_MIRROR=https://registry.npmmirror.com
+
 # 先复制依赖文件，利用 Docker 层缓存
 COPY web/package.json web/package-lock.json ./
-RUN npm ci
+RUN npm config set registry ${NPM_MIRROR} && npm ci
 
 # 复制前端源码并构建
 COPY web/ ./
@@ -28,12 +31,22 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 
-# 安装 uv 包管理器
-RUN pip install --no-cache-dir uv
+# 使用预下载的 uv 二进制（跳过 pip install，避免 PyPI 超时）
+# 构建前需将 uv 二进制文件放在项目根目录：uv-bin
+# 下载地址: https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-unknown-linux-gnu.tar.gz
+COPY uv-bin /usr/local/bin/uv
+RUN chmod +x /usr/local/bin/uv
 
-# 复制依赖声明，先安装依赖（利用层缓存）
-COPY pyproject.toml ./
-RUN uv sync --no-dev
+# PyPI 镜像源（国内部署必需，否则 uv sync 下载超时）
+# 可选: https://mirrors.cloud.tencent.com/pypi/simple/ (腾讯云，默认)
+#       https://mirrors.aliyun.com/pypi/simple/        (阿里云)
+#       https://pypi.tuna.tsinghua.edu.cn/simple/      (清华)
+ARG PYPI_MIRROR=https://mirrors.cloud.tencent.com/pypi/simple/
+ENV UV_INDEX_URL=${PYPI_MIRROR}
+
+# 复制依赖声明 + lock 文件，锁定版本保证可复现构建
+COPY pyproject.toml uv.lock ./
+RUN uv sync --no-dev --frozen
 
 # 复制应用代码
 COPY app/      app/
