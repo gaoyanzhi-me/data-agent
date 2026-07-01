@@ -37,7 +37,6 @@ env/
 .env
 
 # pip / uv
-uv.lock
 
 # temp
 temp_data/
