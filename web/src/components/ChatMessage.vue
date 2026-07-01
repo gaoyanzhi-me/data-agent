@@ -36,24 +36,57 @@
         <div class="assistant-content">
           <div class="assistant-name">智慧数仓</div>
 
-          <!-- 阶段指示器 -->
-          <div v-if="message.stage" class="stage-indicator">
-            <span class="stage-dot" :class="{ streaming: message.isStreaming }"></span>
+          <!-- 阶段指示器（当前正在进行的阶段） -->
+          <div v-if="message.stage && message.isStreaming" class="stage-indicator">
+            <span class="stage-dot streaming"></span>
             <span>{{ message.stage }}</span>
           </div>
 
-          <!-- 推理过程 -->
-          <div v-if="message.reasoning" class="reasoning-block">
+          <!-- 加载骨架屏：streaming 中且还没有任何思考或结果时展示 -->
+          <div v-if="showLoading" class="loading-skeleton">
+            <div class="skeleton-line" style="width: 60%"></div>
+            <div class="skeleton-line" style="width: 40%"></div>
+            <div class="skeleton-line" style="width: 75%"></div>
+          </div>
+
+          <!-- 深度思考：包含 stage 节点和 reasoning 文本 -->
+          <div v-if="hasReasoning" class="reasoning-block">
             <div class="reasoning-header" @click="isReasoningCollapsed = !isReasoningCollapsed">
-              <el-icon><MagicStick /></el-icon>
+              <el-icon class="reasoning-icon"><MagicStick /></el-icon>
               <span>深度思考</span>
+              <span v-if="completedStages.length > 0" class="reasoning-count">
+                已完成 {{ completedStages.length }} 个节点
+              </span>
               <el-icon class="reasoning-arrow" :class="{ expanded: !isReasoningCollapsed }"><ArrowDown /></el-icon>
             </div>
             <div
               v-show="!isReasoningCollapsed"
-              class="reasoning-body markdown-body"
-              v-html="renderMarkdown(message.reasoning)"
-            />
+              class="reasoning-body"
+            >
+              <!-- stage 节点列表 -->
+              <div v-if="stageNodes.length > 0" class="stage-nodes">
+                <div
+                  v-for="(node, idx) in stageNodes"
+                  :key="idx"
+                  :class="['stage-node', node.status]"
+                >
+                  <span class="stage-status-icon">
+                    <el-icon v-if="node.status === 'done'"><Check /></el-icon>
+                    <el-icon v-else-if="node.status === 'running'" class="spin"><Loading /></el-icon>
+                    <el-icon v-else><CircleCheck /></el-icon>
+                  </span>
+                  <span class="stage-node-text">{{ node.text }}</span>
+                  <span v-if="node.duration" class="stage-duration">{{ node.duration }}</span>
+                </div>
+              </div>
+
+              <!-- reasoning 文本 -->
+              <div
+                v-if="message.reasoning"
+                class="markdown-body"
+                v-html="renderMarkdown(message.reasoning)"
+              />
+            </div>
           </div>
 
           <!-- 结果表格 -->
@@ -94,9 +127,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
-import { ElMessage } from 'element-plus'
-import { MagicStick, ArrowDown, TrendCharts, CopyDocument, Delete } from '@element-plus/icons-vue'
+import { ref, computed, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { MagicStick, ArrowDown, TrendCharts, CopyDocument, Delete, Check, Loading, CircleCheck } from '@element-plus/icons-vue'
 import ResultTable from './ResultTable.vue'
 import { renderMarkdown } from '@/utils/markdown'
 
@@ -104,6 +137,7 @@ export interface ChatMessageData {
   role: 'user' | 'assistant'
   content: string
   stage?: string
+  stages?: string[]
   reasoning?: string
   resultData?: any[]
   resultColumns?: string[]
@@ -116,6 +150,13 @@ export interface ChatMessageData {
   error?: string
   taskId?: string
   isStreaming?: boolean
+  isReasoningCollapsed?: boolean
+}
+
+interface StageNode {
+  text: string
+  status: 'done' | 'running' | 'pending'
+  duration?: string
 }
 
 interface Props {
@@ -133,10 +174,106 @@ const emit = defineEmits<{
   (e: 'delete-task', taskId: string): void
 }>()
 
-const isReasoningCollapsed = ref(true)
+const isReasoningCollapsed = ref(
+  props.message.isReasoningCollapsed !== undefined ? props.message.isReasoningCollapsed : true,
+)
 
 const hasResult = computed(
   () => !!(props.message.resultData && props.message.resultData.length > 0)
+)
+
+const showLoading = computed(() => {
+  const m = props.message
+  return !!(
+    m.role === 'assistant' &&
+    m.isStreaming &&
+    !hasResult.value &&
+    !m.reasoning &&
+    (!m.stages || m.stages.length === 0)
+  )
+})
+
+const hasReasoning = computed(() => {
+  const m = props.message
+  return !!(m.reasoning || (m.stages && m.stages.length > 0))
+})
+
+const completedStages = computed(() => {
+  return stageNodes.value.filter((n) => n.status === 'done')
+})
+
+const stageNodes = computed<StageNode[]>(() => {
+  const rawStages = props.message.stages || []
+  const nodes: StageNode[] = []
+  const seen = new Map<string, number>() // cleanedText → index in nodes
+
+  for (const s of rawStages) {
+    const text = s.replace(/^data:\s*/, '').trim()
+    if (!text) continue
+
+    const isDone = text.includes('✓') || /任务完成|完成|查询执行/.test(text)
+    const durationMatch = text.match(/耗时\s*([\d.]+s)/)
+    const duration = durationMatch ? durationMatch[1] : undefined
+
+    // 清洗文本：去掉 ✓、耗时标记，统一空白
+    let cleanedText = text
+      .replace(/\s*✓\s*/g, ' ')
+      .replace(/，?\s*耗时\s*[\d.]+s/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+
+    if (!cleanedText) continue
+
+    // 去重 key：剥离"执行任务："和"任务完成："前缀，使同一子任务合并为一个节点
+    const dedupKey = cleanedText.replace(/^(执行任务：|任务完成：)/, '')
+
+    // 去重：同一条目（相同 dedupKey）的"开始"和"完成 ✓"合并为一个节点
+    const existingIdx = seen.get(dedupKey)
+    if (existingIdx !== undefined) {
+      // 已有该条目，更新状态、文本和耗时
+      const existing = nodes[existingIdx]
+      if (isDone) {
+        existing.status = 'done'
+        existing.text = cleanedText // 用完成态文本替换
+      }
+      if (duration) {
+        existing.duration = duration
+      }
+      continue
+    }
+
+    seen.set(dedupKey, nodes.length)
+    nodes.push({
+      text: cleanedText,
+      status: isDone ? 'done' : 'pending',
+      duration,
+    })
+  }
+
+  // 正在流式传输时，最后一个未完成节点标为 running
+  if (props.message.isStreaming) {
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      if (nodes[i].status !== 'done') {
+        nodes[i].status = 'running'
+        break
+      }
+    }
+  }
+
+  return nodes
+})
+
+// 流式传输时自动展开深度思考，result 返回后自动收起
+watch(
+  () => [props.message.isStreaming, hasResult.value, hasReasoning.value] as const,
+  ([streaming, , hasReason]) => {
+    if (streaming && hasReason) {
+      isReasoningCollapsed.value = false
+    } else if (!streaming && hasResult.value) {
+      isReasoningCollapsed.value = true
+    }
+  },
+  { immediate: true },
 )
 
 function handleCopy() {
@@ -148,9 +285,23 @@ function handleCopy() {
   })
 }
 
-function handleDelete() {
+async function handleDelete() {
   if (!props.message.taskId) return
-  emit('delete-task', props.message.taskId)
+  try {
+    await ElMessageBox.confirm(
+      '确定删除当前对话？删除后无法恢复。',
+      '删除对话',
+      {
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+        type: 'warning',
+        confirmButtonClass: 'el-button--danger',
+      },
+    )
+    emit('delete-task', props.message.taskId)
+  } catch {
+    // 用户取消
+  }
 }
 </script>
 
@@ -302,6 +453,27 @@ function handleDelete() {
   50% { opacity: 0.4; transform: scale(1.3); }
 }
 
+.loading-skeleton {
+  padding: 12px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.skeleton-line {
+  height: 10px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, #f3f4f6 25%, #e5e7eb 50%, #f3f4f6 75%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.4s infinite;
+}
+
+@keyframes skeleton-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
 .reasoning-block {
   margin-bottom: 12px;
   border: 1px solid #e5e7eb;
@@ -322,6 +494,20 @@ function handleDelete() {
   user-select: none;
 }
 
+.reasoning-icon {
+  color: #4f46e5;
+}
+
+.reasoning-count {
+  margin-left: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #10b981;
+  background: #ecfdf5;
+  padding: 2px 8px;
+  border-radius: 100px;
+}
+
 .reasoning-arrow {
   margin-left: auto;
   transition: transform 0.2s;
@@ -337,6 +523,86 @@ function handleDelete() {
   font-size: 14px;
   line-height: 1.7;
   color: #374151;
+}
+
+.stage-nodes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.stage-node {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #4b5563;
+  background: #f9fafb;
+  transition: all 0.2s;
+}
+
+.stage-node.done {
+  color: #065f46;
+  background: #ecfdf5;
+}
+
+.stage-node.running {
+  color: #4f46e5;
+  background: #eef2ff;
+}
+
+.stage-node.pending {
+  color: #9ca3af;
+  background: #f3f4f6;
+}
+
+.stage-status-icon {
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.stage-node.done .stage-status-icon {
+  color: #10b981;
+}
+
+.stage-node.running .stage-status-icon {
+  color: #4f46e5;
+}
+
+.stage-node.pending .stage-status-icon {
+  color: #d1d5db;
+}
+
+.spin {
+  animation: spin 1.2s linear infinite;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.stage-node-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stage-duration {
+  font-size: 12px;
+  color: #6b7280;
+  flex-shrink: 0;
 }
 
 .result-section {

@@ -75,26 +75,12 @@
       </button>
     </div>
   </div>
-
-  <!-- 删除确认弹窗 -->
-  <el-dialog
-    v-model="deleteVisible"
-    title="删除会话"
-    width="360px"
-    :close-on-click-modal="false"
-    align-center
-  >
-    <p>确定删除会话「{{ deleteTarget?.title || '未命名会话' }}」？</p>
-    <template #footer>
-      <el-button round @click="deleteVisible = false">取消</el-button>
-      <el-button round type="danger" @click="confirmDelete">删除</el-button>
-    </template>
-  </el-dialog>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ElMessageBox } from 'element-plus'
 import { Plus, CirclePlus, Search, Close, SwitchButton } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import type { SessionListItem } from '@/types/api'
@@ -178,20 +164,22 @@ const groupedSessions = computed<SessionGroup[]>(() => {
     .map((label) => ({ label, items: groups[label] }))
 })
 
-const deleteVisible = ref(false)
-const deleteTarget = ref<SessionListItem | null>(null)
-
-function handleDelete(session: SessionListItem) {
-  deleteTarget.value = session
-  deleteVisible.value = true
-}
-
-function confirmDelete() {
-  if (deleteTarget.value) {
-    emit('delete', deleteTarget.value.session_id)
+async function handleDelete(session: SessionListItem) {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除会话「${session.title || '未命名会话'}」？删除后无法恢复。`,
+      '删除会话',
+      {
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+        type: 'warning',
+        confirmButtonClass: 'el-button--danger',
+      },
+    )
+    emit('delete', session.session_id)
+  } catch {
+    // 用户取消
   }
-  deleteVisible.value = false
-  deleteTarget.value = null
 }
 
 function handleLogout() {

@@ -40,3 +40,9 @@ export async function post<T = any>(url: string, data?: any, config?: AxiosReque
   const res = await instance.post<T>(url, data, config)
   return res.data
 }
+
+/** 通用 DELETE 请求 */
+export async function del<T = any>(url: string, config?: AxiosRequestConfig): Promise<T> {
+  const res = await instance.delete<T>(url, config)
+  return res.data
+}

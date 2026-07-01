@@ -72,7 +72,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onMounted, nextTick, computed } from 'vue'
+import { ref, watch, onMounted, nextTick, computed, reactive } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useChatStore } from '@/stores/chat'
 import { queryPage } from '@/api/query'
@@ -204,11 +204,12 @@ async function handleSend(text: string) {
   messages.value.push({ role: 'user', content: text })
   queryText.value = ''
 
-  const aiMsg: ChatMessageData = {
+  const aiMsg = reactive<ChatMessageData>({
     role: 'assistant',
     content: '',
     isStreaming: true,
-  }
+    stages: [],
+  })
   messages.value.push(aiMsg)
   scrollToBottom()
 
@@ -217,7 +218,10 @@ async function handleSend(text: string) {
   try {
     const response = await fetch('/api/talk/query', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'text/event-stream',
+      },
       body: JSON.stringify({
         query: text,
         session_id: store.currentSessionId || undefined,
@@ -236,54 +240,25 @@ async function handleSend(text: string) {
 
     while (true) {
       const { done, value } = await reader.read()
-      if (done) break
+      if (done) {
+        // 流结束后处理剩余未换行的数据
+        if (leftover.trim()) {
+          parseSSELine(leftover.trim())
+        }
+        break
+      }
 
       leftover += decoder.decode(value, { stream: true })
       const lines = leftover.split('\n')
       leftover = lines.pop() || ''
 
       for (const line of lines) {
-        if (!line.startsWith('data: ')) continue
-        const dataStr = line.slice(6).trim()
-        if (!dataStr) continue
-
-        try {
-          const data = JSON.parse(dataStr)
-
-          if (data.stage) {
-            aiMsg.stage = data.stage
-            aiMsg.reasoning = ''
-          } else if (data.message !== undefined) {
-            aiMsg.reasoning = (aiMsg.reasoning || '') + data.message
-          } else if (data.result) {
-            const result: QuerySSEResult = data.result
-            store.setQueryResult(result)
-            if (result.session_id && !store.currentSessionId) {
-              store.currentSessionId = result.session_id
-              store.fetchSessions()
-            }
-            aiMsg.stage = undefined
-            aiMsg.isStreaming = false
-            aiMsg.resultData = result.result_json
-            aiMsg.taskId = result.task_id
-            if (aiMsg.resultData && aiMsg.resultData.length > 0) {
-              aiMsg.resultColumns = Object.keys(aiMsg.resultData[0])
-            }
-            aiMsg.pageInfo = result.page_info
-          } else if (data.error) {
-            aiMsg.error = data.error
-            aiMsg.isStreaming = false
-            ElMessage.error(data.error)
-          }
-        } catch {
-          // ignore
-        }
-        scrollToBottom()
+        parseSSELine(line)
       }
     }
 
     aiMsg.isStreaming = false
-    if (!aiMsg.stage && !aiMsg.resultData && !aiMsg.error && !aiMsg.reasoning) {
+    if (!aiMsg.stage && !aiMsg.resultData && !aiMsg.error && !aiMsg.reasoning && (!aiMsg.stages || aiMsg.stages.length === 0)) {
       aiMsg.error = '查询未返回结果'
     }
   } catch (err: any) {
@@ -292,6 +267,51 @@ async function handleSend(text: string) {
     ElMessage.error(aiMsg.error)
   } finally {
     isStreaming.value = false
+    scrollToBottom()
+  }
+
+  function parseSSELine(line: string) {
+    if (!line.startsWith('data: ')) return
+    const dataStr = line.slice(6).trim()
+    if (!dataStr) return
+
+    try {
+      const data = JSON.parse(dataStr)
+
+      if (data.stage) {
+        aiMsg.stage = data.stage
+        aiMsg.stages = [...(aiMsg.stages || []), data.stage]
+      } else if (data.message !== undefined) {
+        aiMsg.reasoning = (aiMsg.reasoning || '') + data.message
+      } else if (data.result) {
+        const result: QuerySSEResult = data.result
+        store.setQueryResult(result)
+        if (result.session_id && !store.currentSessionId) {
+          store.currentSessionId = result.session_id
+          store.fetchSessions()
+        }
+        aiMsg.stage = undefined
+        aiMsg.isStreaming = false
+        aiMsg.isReasoningCollapsed = true
+        aiMsg.resultData = result.result_json
+        aiMsg.taskId = result.task_id
+        if (aiMsg.resultData && aiMsg.resultData.length > 0) {
+          aiMsg.resultColumns = Object.keys(aiMsg.resultData[0])
+        }
+        aiMsg.pageInfo = {
+          total: result.page_info.total,
+          page: result.page_info.page,
+          page_size: result.page_info.page_size,
+          total_pages: Math.ceil(result.page_info.total / result.page_info.page_size) || 1,
+        }
+      } else if (data.error) {
+        aiMsg.error = data.error
+        aiMsg.isStreaming = false
+        ElMessage.error(data.error)
+      }
+    } catch {
+      // ignore
+    }
     scrollToBottom()
   }
 }
