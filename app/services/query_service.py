@@ -177,15 +177,29 @@ class QueryService:
                     config={"recursion_limit": self._config.recursion_limit},
                     version="v2",
                 ):
-                    sse_line = self._map_event(event)
+                    try:
+                        sse_line = self._map_event(event)
+                    except Exception as map_err:
+                        # 关键：单条事件映射失败时不能让整个 producer 崩掉，
+                        #   否则前端会一直收不到结束事件而卡在加载态。
+                        logger.exception("Single event mapping failed: {}", map_err)
+                        await output.put(_sse_data({
+                            "error": f"事件处理失败: {map_err}"
+                        }))
+                        continue
                     if sse_line:
                         await output.put(sse_line)
                     if self._sql_executed:
                         break
             except asyncio.CancelledError:
                 logger.warning("Agent event producer cancelled")
-            except Exception:
+            except Exception as e:
+                # 兜底：让前端收到错误事件而不是无限等待
                 logger.exception("Agent event producer failed")
+                try:
+                    await output.put(_sse_data({"error": f"Agent 执行失败: {e}"}))
+                except Exception:
+                    pass
             finally:
                 # 先解除进度消费者的阻塞，再发结束信号
                 progress_queue.put_nowait(None)

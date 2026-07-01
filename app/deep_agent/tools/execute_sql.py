@@ -20,9 +20,42 @@ from __future__ import annotations
 
 import asyncio
 import re
-from typing import Optional
+from datetime import date, datetime, time
+from decimal import Decimal
+from typing import Any, Optional
 
 from langchain_core.tools import tool
+
+
+def _to_json_safe(value: Any) -> Any:
+    """将 MySQL 结果中的非 JSON 兼容类型转换为 JSON 安全类型。
+
+    前端只做展示，不做数值运算，所以：
+    - Decimal → str：保留原始精度，零丢失（如 "132", "12345.67", "0.10"）
+    - date/datetime/time → ISO 格式字符串
+    - bytes → utf-8 解码字符串（失败时回退 repr）
+    - 其他类型保持不变
+    """
+    if value is None:
+        return None
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, (datetime, date, time)):
+        return value.isoformat()
+    if isinstance(value, bytes):
+        try:
+            return value.decode("utf-8")
+        except UnicodeDecodeError:
+            return repr(value)
+    return value
+
+
+def _normalize_rows(rows: list[dict]) -> list[dict]:
+    """遍历结果行，将每个字段值转为 JSON 兼容类型。"""
+    normalized: list[dict] = []
+    for row in rows:
+        normalized.append({k: _to_json_safe(v) for k, v in row.items()})
+    return normalized
 
 from app.clients.ai_clients import AIClients
 from app.clients.mysql_client_manager import mysql_client_manager_dw
@@ -175,10 +208,12 @@ async def execute_sql_tool(sql: str) -> str:
             return f"❌ SQL 执行失败：{str(e)}"
 
     # 4. 写入进程级缓存（供 QueryService._map_event 读取）
+    # ⚠️ 必须做 JSON 类型归一化：MySQL DECIMAL 列返回 Decimal 类型，
+    #   直接 json.dumps 会抛 TypeError，导致前端 SSE 推送失败并卡住。
     request_id = get_request_id()
     _result_cache[request_id] = {
-        "data": first_page,
-        "total": total,
+        "data": _normalize_rows(first_page),
+        "total": int(total) if isinstance(total, Decimal) else total,
         "sql": sql_to_execute,  # 保存给 QueryService 写 chat_message 用
     }
 
