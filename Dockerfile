@@ -1,27 +1,8 @@
 # ============================================================================
-# data_agent Dockerfile — 多阶段构建
-# Stage 1: 前端构建 (node:22-alpine)
-# Stage 2: 后端运行时 (python:3.12-slim + gunicorn)
+# data_agent Dockerfile — 单阶段构建（前端本地预构建后上传）
+# 前端: 在本地执行 `cd web && npm run build`，上传 web/dist/ 到服务器
+# 后端: python:3.12-slim + gunicorn/UvicornWorker
 # ============================================================================
-
-# ==================== Stage 1: 前端构建 ====================
-FROM node:22-alpine AS frontend-builder
-
-WORKDIR /app/web
-
-# npm 镜像源（可选，国内部署推荐）
-ARG NPM_MIRROR=https://registry.npmmirror.com
-
-# 先复制依赖文件，利用 Docker 层缓存
-COPY web/package.json web/package-lock.json ./
-RUN npm config set registry ${NPM_MIRROR} && npm ci
-
-# 复制前端源码并构建
-COPY web/ ./
-RUN npm run build
-
-
-# ==================== Stage 2: 后端运行时 ====================
 FROM python:3.12-slim
 
 WORKDIR /app
@@ -54,8 +35,8 @@ COPY conf/     conf/
 COPY skills/   skills/
 COPY main.py   ./
 
-# 从 Stage 1 复制前端构建产物
-COPY --from=frontend-builder /app/web/dist/ web/dist/
+# 复制前端构建产物（需先在本地执行 `cd web && npm run build` 并上传 web/dist/）
+COPY web/dist/ web/dist/
 
 # 创建非 root 用户
 RUN useradd -m appuser && chown -R appuser:appuser /app
