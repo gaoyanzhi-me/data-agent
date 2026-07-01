@@ -1,7 +1,31 @@
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
 from omegaconf import OmegaConf
+
+
+def _load_dotenv(env_path: Path) -> None:
+    """加载 .env 文件并将 KEY=VALUE 注入 os.environ（不覆盖已有环境变量）。
+
+    仅在本地开发时使用。生产环境（Docker/systemd）通过外部机制注入环境变量，
+    不需要依赖 .env 文件。
+    """
+    if not env_path.exists():
+        return
+    with open(env_path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            key, value = key.strip(), value.strip()
+            # 不覆盖已设置的环境变量（生产环境优先）
+            os.environ.setdefault(key, value)
+
+
+# 在加载配置前注入 .env → 确保 OmegaConf ${oc.env:VAR} 能解析到值
+_load_dotenv(Path(__file__).parents[2] / ".env")
 
 
 # 日志配置

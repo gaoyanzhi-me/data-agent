@@ -1,65 +1,61 @@
+# ============================================================================
+# data_agent 应用配置
+# 敏感值（password/api_key）通过环境变量注入，格式 ${oc.env:VAR_NAME}
+# 非敏感值提供默认值，可通过环境变量覆盖
+# 环境变量清单见项目根目录 .env.example
+# ============================================================================
+
 # 日志配置
 logging:
   file:
     enable: true
-    level: INFO
-    path: logs
+    level: ${oc.env:LOG_FILE_LEVEL,INFO}
+    path: ${oc.env:LOG_PATH,logs}
     rotation: "10 MB"
     retention: "7 days"
   console:
     enable: true
-    level: INFO
+    level: ${oc.env:LOG_CONSOLE_LEVEL,INFO}
 
 # 数据库meta的配置
 db_meta:
-  host: 192.168.10.110
-  port: 13888
-  user: root
-  password: gaoyanzhi123
-  database: meta
+  host: ${oc.env:DB_META_HOST,192.168.10.110}
+  port: ${oc.env:DB_META_PORT,13888}
+  user: ${oc.env:DB_META_USER,root}
+  password: ${oc.env:DB_META_PASSWORD}
+  database: ${oc.env:DB_META_DATABASE,meta}
 
 # 数据库dw的配置
 db_dw:
-  host: 192.168.10.110
-  port: 13888
-  user: root
-  password: gaoyanzhi123
-  database: dw
+  host: ${oc.env:DB_DW_HOST,192.168.10.110}
+  port: ${oc.env:DB_DW_PORT,13888}
+  user: ${oc.env:DB_DW_USER,root}
+  password: ${oc.env:DB_DW_PASSWORD}
+  database: ${oc.env:DB_DW_DATABASE,dw}
 
 # qdrant的配置
 qdrant:
-  host: 192.168.10.110
-  port: 6333
+  host: ${oc.env:QDRANT_HOST,192.168.10.110}
+  port: ${oc.env:QDRANT_PORT,6333}
   embedding_size: 1024
 
 # embedding的配置
 embedding:
-  host: 192.168.10.110
-  port: 8081
-  model: BAAI/bge-large-zh-v1.5
+  host: ${oc.env:EMBEDDING_HOST,192.168.10.110}
+  port: ${oc.env:EMBEDDING_PORT,8081}
+  model: ${oc.env:EMBEDDING_MODEL,BAAI/bge-large-zh-v1.5}
   batch_size: 5
 
 # es的配置
 es:
-  host: 192.168.10.110
-  port: 9200
-  index_name: data_agent
+  host: ${oc.env:ES_HOST,192.168.10.110}
+  port: ${oc.env:ES_PORT,9200}
+  index_name: ${oc.env:ES_INDEX,data_agent}
 
 # llm的配置
 llm:
-  # 硅基流动
-#  openai_api_base: https://api.siliconflow.cn/v1/
-#  main_model_name: deepseek-ai/DeepSeek-V4-Pro
-#  fast_model_name: deepseek-ai/DeepSeek-V4-Flash
-#  api_key: sk-depfhywlobpllyzexmkwoaneoqysqlindqsujbhhcwrizaun
-  # 小米
-  #  openai_api_base: https://token-plan-cn.xiaomimimo.com/v1
-  #  main_model_name: mimo-v2.5-pro
-  #  fast_model_name: mimo-v2.5
-  #  api_key: tp-cb2unstnqxovlzy72n30ke1hvp0oup3uehjmerm7a1ns96xk
-  # 直连DeepSeek
-  openai_api_base: https://api.deepseek.com
-  main_model_name: deepseek-v4-pro
-  fast_model_name: deepseek-v4-flash
-  api_key: sk-89353ee6706843979b71fd46764c0dd4
+  openai_api_base: ${oc.env:LLM_API_BASE,https://api.deepseek.com}
+  main_model_name: ${oc.env:LLM_MAIN_MODEL,deepseek-v4-pro}
+  fast_model_name: ${oc.env:LLM_FAST_MODEL,deepseek-v4-flash}
+  api_key: ${oc.env:LLM_API_KEY}
   temperature: 0.0
