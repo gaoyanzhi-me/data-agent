@@ -1,0 +1,32 @@
+[Unit]
+Description=Data Agent NL2SQL Service
+Documentation=https://github.com/your-org/data_agent
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+
+# 启动前清理旧容器（如有）
+ExecStartPre=-/usr/bin/docker stop data-agent
+ExecStartPre=-/usr/bin/docker rm data-agent
+
+# 启动容器
+ExecStart=/usr/bin/docker run \
+    --name data-agent \
+    --restart=always \
+    --env-file /opt/data_agent/.env \
+    -p 8000:8000 \
+    -v /opt/data_agent/logs:/app/logs \
+    data-agent:latest
+
+# 停止
+ExecStop=/usr/bin/docker stop data-agent
+
+# 超时设置
+TimeoutStartSec=120
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

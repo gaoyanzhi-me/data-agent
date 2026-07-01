@@ -11,6 +11,7 @@ dependencies = [
     "deepagents>=0.3.12",
     "elasticsearch[async]>=8,<9",
     "fastapi[standard]==0.128.0",
+    "gunicorn>=23.0.0",
     "huggingface-hub==0.36.0",
     "jieba==0.42.1",
     "langchain==1.2.7",
