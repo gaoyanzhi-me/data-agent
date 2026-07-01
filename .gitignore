@@ -50,6 +50,9 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
+# tsc 增量编译缓存（自动生成）
+*.tsbuildinfo
+
 # 前端构建产物
 web/dist/
 
