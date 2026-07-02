@@ -8,6 +8,7 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.routers.chart_router import chart_router
@@ -42,6 +43,19 @@ app.include_router(history_router)
 web_dist = Path(__file__).parent / "web" / "dist"
 if web_dist.exists():
     app.mount("/", StaticFiles(directory=str(web_dist), html=True), name="static")
+
+    # SPA fallback：前端路由（如 /chart/:taskId）在服务端没有对应文件，
+    # 404 时返回 index.html，由 Vue Router 接管路由
+    @app.middleware("http")
+    async def spa_fallback(request: Request, call_next):
+        response = await call_next(request)
+        if response.status_code == 404:
+            path = request.url.path
+            if not path.startswith("/api/") and path not in ("/docs", "/openapi.json", "/redoc"):
+                index_path = web_dist / "index.html"
+                if index_path.exists():
+                    return FileResponse(index_path)
+        return response
 
 
 # 请求ID中间件
