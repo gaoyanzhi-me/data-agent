@@ -455,8 +455,12 @@ class QueryService:
                         self._tool_start_times[(tool_name, run_id)] = time.time()
                         return _sse_data({"stage": display_name})
                     # 首次调用带复用标记 → L2 缓存命中
-                    if "[查询到相似历史模板，直接复用]" in task_desc:
-                        logger.info("L2 缓存命中: 查询到相似历史模板，直接复用")
+                    if any(tag in task_desc for tag in (
+                        "[查询到相似历史模板，直接复用]",
+                        "[复用历史模板：直接替换WHERE值]",
+                        "[复用历史模板，调整指标/维度]",
+                    )):
+                        logger.info("L2 缓存命中: 复用历史查询模板")
                         display_name = "基于历史查询快速生成 SQL"
                         self._tool_start_times[(tool_name, run_id)] = time.time()
                         return _sse_data({"stage": display_name})
