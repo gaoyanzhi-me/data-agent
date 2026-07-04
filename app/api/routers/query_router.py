@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import math
 import uuid
 
@@ -86,7 +87,7 @@ async def query(body: QuerySchema):
                 chat_repo = ChatMysqlRepository(meta_session)
                 await chat_repo.save_empty_session(user_session_id, body.query)
 
-    # Phase 4: 入口处检查对话数量限制
+    # 入口处检查对话数量限制
     if user_session_id:
         async with mysql_client_manager_meta.session_factory() as meta_session:
             chat_repo = ChatMysqlRepository(meta_session)
@@ -98,77 +99,111 @@ async def query(body: QuerySchema):
             )
 
     async def generate():
-        """SSE 生成器：流式输出 Agent 事件 + 流结束后保存对话。"""
+        """SSE 生成器：缓存命中直接执行 / 未命中走 Agent + 流结束后保存对话。"""
         query_service = get_query_service()
         executed_sql = ""
         row_count = 0
+        actual_session_id = user_session_id
+        error_msg = None
+        task_id = None
 
-        try:
-            # 流式输出 Agent 事件
-            async for sse_line in query_service.query(
-                    body.query,
-                    session_id=user_session_id,
-            ):
-                yield sse_line
-        finally:
-            # 流结束后：读取执行信息（finally 保证即使客户端断开也会保存对话）
-            task_id = query_service.task_id
-            executed_sql = query_service.executed_sql
-            row_count = query_service.executed_row_count
-            actual_session_id = query_service.session_id
-            error_msg = None
-            # 人在回路：用户拒绝执行时，保存 SQL + 错误信息
-            if query_service.was_rejected:
-                executed_sql = query_service.rejected_sql
-                row_count = 0
-                error_msg = query_service.reject_reason or "用户拒绝执行，sql已保存"
-            # 客户端异常断开（SSE 连接中断）
-            elif query_service.was_cancelled:
-                error_msg = "异常断开，已取消执行"
+        # ── L1: 精确查询缓存（查 MySQL chat_message 表）────────
+        async with mysql_client_manager_meta.session_factory() as meta_session:
+            from app.repositories.mysql.chat_mysql_repository import ChatMysqlRepository
+            chat_repo = ChatMysqlRepository(meta_session)
+            cached_sql = await chat_repo.get_cached_sql(body.query)
 
-            # 确定最终 error 信息
-            if error_msg is None:
-                if query_service.was_cancelled:
-                    error_msg = "异常断开，已取消执行"
-                elif not executed_sql:
-                    error_msg = "SQL 未生成"
-
-            # 保存对话到 meta 库（使用单一数据库事务）
-            # 用 asyncio.shield 保护，防止 StreamingResponse 取消时中断保存
-            async def _save_conversation():
-                if not task_id:
-                    return
-                sql_hash = (
-                    hashlib.sha256(executed_sql.encode()).hexdigest()
-                    if executed_sql else None
-                )
-                async with mysql_client_manager_meta.session_factory() as meta_session:
-                    async with meta_session.begin():
-                        chat_repo = ChatMysqlRepository(meta_session)
-                        await chat_repo.save_conversation(
-                            session_id=actual_session_id,
-                            task_id=task_id,
-                            user_query=body.query,
-                            sql_text=executed_sql if executed_sql else None,
-                            sql_hash=sql_hash,
-                            error=error_msg,
-                            row_count=row_count if executed_sql else None,
-                        )
+        if cached_sql is not None:
+            task_id = f"task_{uuid.uuid4().hex[:12]}"
             try:
-                await asyncio.shield(_save_conversation())
-                # 写入 MinIO 长期记忆（直接 Python 操作，不依赖 Agent）
-                if executed_sql and not error_msg and not query_service.was_rejected:
-                    from app.deep_agent.agent import append_memory_entry
-                    append_memory_entry(
+                if mysql_client_manager_dw.session_factory is None:
+                    mysql_client_manager_dw.init()
+                async with mysql_client_manager_dw.session_factory() as dw_session:
+                    dw_repo = DwMySQLRepository(dw_session)
+                    data = await dw_repo.execute_sql(cached_sql)
+                    count_sql = f"SELECT COUNT(*) AS total FROM ({cached_sql}) AS _cnt"
+                    total = (await dw_repo.execute_sql(count_sql))[0]["total"]
+
+                executed_sql = cached_sql
+                row_count = total
+
+                yield (f"data: {json.dumps({'stage': f'命中缓存，直接执行 \u2713，返回 {total} 行'})}\n\n")
+                yield ("data: " + json.dumps({
+                    "result": {
+                        "session_id": actual_session_id,
+                        "task_id": task_id,
+                        "result_json": data,
+                        "page_info": {
+                            "total": total,
+                            "page": 1,
+                            "page_size": 20,
+                            "has_more": total > 20,
+                        },
+                    }
+                }) + "\n\n")
+            except Exception:
+                logger.warning("缓存 SQL 执行失败，回退到 Agent 流程")
+                cached_sql = None  # 标记回退
+                executed_sql = ""
+                row_count = 0
+
+        if cached_sql is None:
+            # ── 缓存未命中：走 Agent 流程 ──────────────────────────
+            try:
+                async for sse_line in query_service.query(
+                        body.query,
+                        session_id=user_session_id,
+                ):
+                    yield sse_line
+            finally:
+                task_id = query_service.task_id
+                executed_sql = query_service.executed_sql
+                row_count = query_service.executed_row_count
+                actual_session_id = query_service.session_id
+                if query_service.was_rejected:
+                    executed_sql = query_service.rejected_sql
+                    row_count = 0
+                    error_msg = query_service.reject_reason or "用户拒绝执行，sql已保存"
+                elif query_service.was_cancelled:
+                    error_msg = "异常断开，已取消执行"
+
+        # ── 保存对话 + 长期记忆（缓存命中 / Agent 流程共用）─────────
+        if not executed_sql and not error_msg:
+            error_msg = "SQL 未生成"
+
+        async def _save_conversation():
+            if not task_id:
+                return
+            sql_hash = (
+                hashlib.sha256(executed_sql.encode()).hexdigest()
+                if executed_sql else None
+            )
+            async with mysql_client_manager_meta.session_factory() as meta_session:
+                async with meta_session.begin():
+                    chat_repo = ChatMysqlRepository(meta_session)
+                    await chat_repo.save_conversation(
+                        session_id=actual_session_id,
+                        task_id=task_id,
                         user_query=body.query,
-                        sql=executed_sql,
-                        row_count=row_count or 0,
+                        sql_text=executed_sql if executed_sql else None,
+                        sql_hash=sql_hash,
+                        error=error_msg,
+                        row_count=row_count if executed_sql else None,
                     )
-            except asyncio.CancelledError:
-                # shield 内部的 coroutine 会继续执行，无需创建新任务
-                raise
-            except Exception as e:
-                logger.warning("save_conversation failed: {}", e)
+        try:
+            await asyncio.shield(_save_conversation())
+            # 写入 MinIO 长期记忆
+            if executed_sql and not error_msg:
+                from app.deep_agent.agent import append_memory_entry
+                append_memory_entry(
+                    user_query=body.query,
+                    sql=executed_sql,
+                    row_count=row_count or 0,
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning("save_conversation failed: {}", e)
 
     return StreamingResponse(
         generate(),

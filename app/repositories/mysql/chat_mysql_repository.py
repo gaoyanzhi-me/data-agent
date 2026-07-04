@@ -54,6 +54,28 @@ class ChatMysqlRepository:
         )
         return result.scalars().first()
 
+    async def get_cached_sql(self, query_text: str) -> str | None:
+        """查找与给定问题文本完全相同的、成功执行过的历史 SQL。
+
+        用于 L1 精确查询缓存：同一问题直接复用 SQL，跳过 Agent 流程。
+
+        Args:
+            query_text: 用户原始查询文本
+
+        Returns:
+            最近一次成功执行的 SQL；如果没有则返回 None。
+        """
+        result = await self.session.execute(
+            select(ChatMessageModel.sql_text).where(
+                ChatMessageModel.query_text == query_text,
+                ChatMessageModel.role == "assistant",
+                ChatMessageModel.sql_text.isnot(None),
+                ChatMessageModel.sql_text != "",
+                (ChatMessageModel.error.is_(None)) | (ChatMessageModel.error == ""),
+            ).order_by(ChatMessageModel.created_at.desc()).limit(1)
+        )
+        return result.scalars().first()
+
     async def count_by_session(self, session_id: str) -> int:
         """统计指定会话中 user 角色的消息数量。
 

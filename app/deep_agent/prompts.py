@@ -38,6 +38,16 @@ NL2SQL_SYSTEM_PROMPT = """你是一个 NL2SQL 查询智能体，将用户自然�
 4. **生成 SQL** → `sql-generator` Sub-Agent（**最多 2 次**）。首次生成后需判断 SQL 是否达到最优标准（维度回显完整、字段名准确、JOIN/WHERE 逻辑正确、指标聚合无误）。若不达标 → 第 2 次调用并在 task 描述中明确指出需修正的问题。若达标 → 直接进入第 5 步
 5. **执行并写入记忆** → `execute_sql`，返回后调用 `edit_file` 将查询记录追加到 `/memories/AGENTS.md`（用 `<!-- MEMORY_APPEND_POINT -->` 做锚点替换，详见尾部「长期记忆写入规范」），完成后终止
 
+## 历史查询复用（L2：利用长期记忆加速）
+
+生成 SQL 之前（步骤 4），先检查 `<agent_memory>` 中的历史查询记录。如果存在**结构相同**的 SQL：
+- 相同：涉及的表、JOIN 关系、GROUP BY 维度、聚合函数
+- 不同：仅 WHERE 条件中的维度值（如地区从"华东"变为"华北"、时间从"2025"变为"2026"）
+
+**直接复用该 SQL 模板，只替换 WHERE 中的维度值和 LIMIT**，跳过完整的检索+生成流程。
+
+只有记忆中没有结构相似的 SQL 时，才走正常的 5 步流程。
+
 ## SQL 规则
 
 - 方言：MySQL。只生成 SELECT，禁止 INSERT/UPDATE/DELETE/DROP
