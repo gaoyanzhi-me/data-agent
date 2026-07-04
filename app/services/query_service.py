@@ -146,6 +146,7 @@ class QueryService:
         # Phase 5: 用户在回路中拒绝执行时保存的 SQL（供 Phase 4 写入 chat_message）
         self._rejected_sql: str = ""
         self._was_rejected: bool = False
+        self._reject_reason: str = ""
 
     async def query(
         self,
@@ -182,6 +183,7 @@ class QueryService:
         self._executed_row_count = 0
         self._rejected_sql = ""
         self._was_rejected = False
+        self._reject_reason = ""
         # 清空表结构缓存，保证每次查询都会重新拉取一次，本次查询内重复调用则命中缓存
         clear_table_schema_cache()
 
@@ -284,9 +286,13 @@ class QueryService:
                         }
                     }))
 
-                    # 等待用户决策
-                    await event_obj.wait()
-                    decision = _pending_hitl.pop(approval_id, {"approved": False})
+                    # 等待用户决策（35s 超时，比前端 30s 多 5s 缓冲）
+                    try:
+                        await asyncio.wait_for(event_obj.wait(), timeout=35)
+                    except asyncio.TimeoutError:
+                        logger.warning("[HITL] 审批超时: approval_id={}", approval_id)
+                        _pending_hitl.pop(approval_id, None)
+                    decision = _pending_hitl.pop(approval_id, {"approved": False, "reason": "用户确认超时，已取消执行"})
 
                     if decision.get("approved"):
                         logger.info("[HITL] 用户批准: approval_id={}", approval_id)
@@ -297,9 +303,10 @@ class QueryService:
                         resume_value = {
                             "decisions": [{"type": "reject", "message": reason}]
                         }
-                        # 保存被拒绝的 SQL，供 chat_message 持久化（query_router 读取）
+                        # 保存被拒绝的 SQL 和原因，供 chat_message 持久化（query_router 读取）
                         self._rejected_sql = sql
                         self._was_rejected = True
+                        self._reject_reason = reason
 
                     # 设置恢复输入 — 下次循环用 Command 恢复
                     input_data = Command(resume=resume_value)
@@ -382,6 +389,11 @@ class QueryService:
     def was_rejected(self) -> bool:
         """本次查询中用户是否拒绝了 SQL 执行。"""
         return self._was_rejected
+
+    @property
+    def reject_reason(self) -> str:
+        """用户拒绝的原因（如：用户取消、用户确认超时，已取消执行）。"""
+        return self._reject_reason
 
     # -------- 事件映射 --------
 

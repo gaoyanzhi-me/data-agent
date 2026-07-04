@@ -293,31 +293,70 @@ async function handleSend(text: string) {
     while (true) {
       // 处理人在回路审批（在读取新数据前检查，避免阻塞 SSE 流）
       if (pendingApproval) {
-        const approval = pendingApproval
+        const approval: ApprovalRequired = pendingApproval
         pendingApproval = null
-        try {
-          await ElMessageBox.confirm(
-            `即将执行以下 SQL 查询，请确认是否继续：\n\n${approval.sql}`,
-            '确认执行',
-            {
-              confirmButtonText: '批准执行',
-              cancelButtonText: '拒绝',
-              type: 'warning',
-              distinguishCancelAndClose: true,
-              closeOnClickModal: false,
-              closeOnPressEscape: false,
-            }
+
+        // 浏览器标签页关闭/刷新时，自动发送取消请求
+        function onBeforeUnload() {
+          const blob = new Blob(
+            [JSON.stringify({ approval_id: approval.approval_id, approved: false, reason: '用户关闭页面，已取消执行' })],
+            { type: 'application/json' }
           )
-          // 用户点击"批准执行"
+          navigator.sendBeacon('/api/talk/query/approve', blob)
+        }
+        window.addEventListener('beforeunload', onBeforeUnload)
+
+        // 30 秒超时倒计时（显示在 stage 文本中）
+        let countdown = 30
+        const countdownInterval = setInterval(() => {
+          countdown--
+          if (countdown >= 0) {
+            aiMsg.stage = `等待用户确认 SQL 执行...（${countdown} 秒后自动取消）`
+          }
+        }, 1000)
+
+        // 30 秒超时 Promise
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          setTimeout(() => reject(new Error('timeout')), 30000)
+        })
+
+        try {
+          await Promise.race([
+            ElMessageBox.confirm(
+              'SQL 已成功生成，是否执行：',
+              'SQL 执行确认',
+              {
+                confirmButtonText: '执行',
+                cancelButtonText: '取消',
+                type: 'warning',
+                distinguishCancelAndClose: true,
+                closeOnClickModal: false,
+                closeOnPressEscape: false,
+              }
+            ),
+            timeoutPromise,
+          ])
+          clearInterval(countdownInterval)
+          // 用户点击"执行"
           await approveExecution({ approval_id: approval.approval_id, approved: true })
           aiMsg.stage = '已批准，正在执行 SQL...'
           aiMsg.stages = [...(aiMsg.stages || []), '已批准，正在执行 SQL...']
         } catch (action: any) {
-          // 用户点击"拒绝"或关闭弹窗
-          const reason = action === 'cancel' ? '用户拒绝' : '用户取消'
+          clearInterval(countdownInterval)
+          let reason: string
+          if (action?.message === 'timeout') {
+            ElMessageBox.close()
+            reason = '用户确认超时，已取消执行'
+          } else if (action === 'cancel') {
+            reason = '用户取消'
+          } else {
+            reason = '用户关闭弹窗'
+          }
           await approveExecution({ approval_id: approval.approval_id, approved: false, reason })
           aiMsg.stage = `SQL 执行已取消: ${reason}`
           aiMsg.stages = [...(aiMsg.stages || []), `SQL 执行已取消: ${reason}`]
+        } finally {
+          window.removeEventListener('beforeunload', onBeforeUnload)
         }
         scrollToBottom()
         // 继续 while 循环 — 后端已收到决策，将发送后续 SSE 数据

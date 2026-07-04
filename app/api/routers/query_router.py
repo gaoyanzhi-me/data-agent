@@ -119,7 +119,7 @@ async def query(body: QuerySchema):
         if query_service.was_rejected:
             executed_sql = query_service.rejected_sql
             row_count = 0
-            error_msg = "用户拒绝执行，sql已保存"
+            error_msg = query_service.reject_reason or "用户拒绝执行，sql已保存"
 
         # 保存对话到 meta 库（使用单一数据库事务）
         if task_id:
