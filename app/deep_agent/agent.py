@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -302,7 +303,6 @@ def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None, interrupt_on: 
 
     # 5. 技能目录（渐进式加载的行为策略）
     #    使用相对路径引用项目根目录下的 skills/ 目录
-    import os
     skills_path = os.path.join(
         os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
         "skills",

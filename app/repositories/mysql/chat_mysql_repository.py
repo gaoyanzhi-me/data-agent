@@ -72,7 +72,7 @@ class ChatMysqlRepository:
                 ChatMessageModel.sql_text.isnot(None),
                 ChatMessageModel.sql_text != "",
                 (ChatMessageModel.error.is_(None)) | (ChatMessageModel.error == ""),
-            ).order_by(ChatMessageModel.created_at.desc()).limit(1)
+            ).order_by(ChatMessageModel.create_time.desc()).limit(1)
         )
         return result.scalars().first()
 

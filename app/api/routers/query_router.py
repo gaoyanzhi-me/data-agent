@@ -127,6 +127,9 @@ async def query(body: QuerySchema):
                 executed_sql = cached_sql
                 row_count = total
 
+                from app.deep_agent.tools.execute_sql import _normalize_rows
+                data = _normalize_rows(data)
+
                 yield (f"data: {json.dumps({'stage': f'命中缓存，直接执行 \u2713，返回 {total} 行'})}\n\n")
                 yield ("data: " + json.dumps({
                     "result": {
@@ -190,6 +193,7 @@ async def query(body: QuerySchema):
                         error=error_msg,
                         row_count=row_count if executed_sql else None,
                     )
+
         try:
             await asyncio.shield(_save_conversation())
             # 写入 MinIO 长期记忆

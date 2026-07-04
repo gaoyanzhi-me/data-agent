@@ -28,6 +28,8 @@ import io
 import json
 from typing import TYPE_CHECKING, Any
 
+from minio import Minio
+
 from deepagents.backends.protocol import (
     BackendProtocol,
     EditResult,
@@ -106,10 +108,8 @@ class MinIOBackend(BackendProtocol):
         self._client = None  # 延迟初始化
 
     def _get_client(self):
-        """延迟初始化 MinIO 客户端（避免 import 时的连接开销）。"""
+        """延迟初始化 MinIO 客户端（避免连接开销）。"""
         if self._client is None:
-            from minio import Minio
-
             self._client = Minio(
                 endpoint=self._endpoint,
                 access_key=self._access_key,
