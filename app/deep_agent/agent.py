@@ -9,7 +9,7 @@
 - 三路并行（extract_keywords + 2 个召回 Sub-Agent）+ 1 路 SQL 生成 Sub-Agent
 - search_values 作为主 Agent 直接工具（不通过 Sub-Agent），一次查询一次 ES 请求
 - 长期记忆保留但不启用（memory=None），每次 invoke() 创建全新上下文
-- execute_sql 执行前需要人工审批（interrupt_on）
+- execute_sql 执行前通过 deepagents HumanInTheLoopMiddleware 中断，由 QueryService 检测并恢复
 """
 
 from __future__ import annotations
@@ -42,8 +42,8 @@ def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None, interrupt_on: 
 
     参数：
         config: DeepAgentConfig 实例。为 None 时从 app_config 加载。
-        interrupt_on: 中断配置。为 None 时使用默认配置（execute_sql 需审批）。
-                      测试时可传入 {} 禁用中断。
+        interrupt_on: 中断配置。为 None 时默认对 execute_sql 启用中断。
+                      传 {} 可完全禁用（测试用）。
 
     返回：
         deepagents Agent 实例（可调用，支持 astream_events）
@@ -51,7 +51,7 @@ def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None, interrupt_on: 
     if config is None:
         config = DeepAgentConfig.from_app_config()
     if interrupt_on is None:
-        interrupt_on = {"execute_sql": True}
+        interrupt_on = {"execute_sql": True}  # deepagents HumanInTheLoopMiddleware 拦截 execute_sql
 
     # 1. 创建主 Agent 的 LLM 实例（Pro — 关键决策）
     main_model = AIClients.get_llm_client(

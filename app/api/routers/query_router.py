@@ -51,7 +51,13 @@ class ApprovalAction(BaseModel):
 
     前端收到 approval_required SSE 事件后，
     弹窗让用户确认/拒绝，然后调用此接口提交决策。
+
+    字段：
+        approval_id: 审批请求唯一标识（来自 SSE approval_required.approval_id）
+        approved: 是否批准执行：true=批准，false=拒绝
+        reason: 拒绝原因（approved=false 时填写）
     """
+    approval_id: str = Field(..., description="审批请求唯一标识")
     approved: bool = Field(..., description="是否批准执行：true=批准，false=拒绝")
     reason: str = Field(default="", description="拒绝原因（approved=false 时填写）")
 
@@ -108,6 +114,12 @@ async def query(body: QuerySchema):
         executed_sql = query_service.executed_sql
         row_count = query_service.executed_row_count
         actual_session_id = query_service.session_id
+        error_msg = None
+        # 人在回路：用户拒绝执行时，保存 SQL + 错误信息
+        if query_service.was_rejected:
+            executed_sql = query_service.rejected_sql
+            row_count = 0
+            error_msg = "用户拒绝执行，sql已保存"
 
         # 保存对话到 meta 库（使用单一数据库事务）
         if task_id:
@@ -124,7 +136,7 @@ async def query(body: QuerySchema):
                         user_query=body.query,
                         sql_text=executed_sql if executed_sql else None,
                         sql_hash=sql_hash,
-                        error=None if executed_sql else "SQL 未生成",
+                        error=error_msg if executed_sql else "SQL 未生成",
                         row_count=row_count if executed_sql else None,
                     )
 
@@ -194,6 +206,13 @@ async def get_page(
 
     if not msg or not msg.sql_text:
         return Result(code=500, status="error", message="task_id 不存在或 SQL 为空", data=None).model_dump()
+
+    # 1.1 如果该任务保存时携带 error（如"用户拒绝执行"），禁止翻页查询
+    if msg.error and msg.error.strip():
+        return Result(
+            code=500, status="error",
+            message=msg.error, data=None,
+        ).model_dump()
 
     # 2. 校验 sql_hash 防篡改
     sql = msg.sql_text
@@ -275,20 +294,34 @@ async def approve_execution(action: ApprovalAction):
     审批拒绝 → Agent 跳过 execute_sql，返回取消信息
 
     请求体：
-        {"approved": true}                   — 批准执行
-        {"approved": false, "reason": "..."} — 拒绝执行
+        {"approval_id": "approve_a1b2c3d4", "approved": true}               — 批准执行
+        {"approval_id": "approve_a1b2c3d4", "approved": false, "reason": "..."} — 拒绝执行
     """
+    from app.services.query_service import set_hitl_decision
+
+    success = set_hitl_decision(
+        approval_id=action.approval_id,
+        approved=action.approved,
+        reason=action.reason,
+    )
+
+    if not success:
+        raise HTTPException(
+            status_code=404,
+            detail=f"审批请求 {action.approval_id} 不存在或已过期",
+        )
+
     if action.approved:
         return Result(
             code=200,
             status="success",
             message="SQL 执行已批准，正在继续...",
-            data={"action": "approved"},
+            data={"action": "approved", "approval_id": action.approval_id},
         ).model_dump()
     else:
         return Result(
             code=200,
             status="success",
             message=f"SQL 执行已取消: {action.reason or '用户拒绝'}",
-            data={"action": "rejected"},
+            data={"action": "rejected", "approval_id": action.approval_id},
         ).model_dump()
