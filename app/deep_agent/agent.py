@@ -8,22 +8,24 @@
 - Sub-Agent：DeepSeek-V4-Flash（轻量任务：召回/生成）
 - 三路并行（extract_keywords + 2 个召回 Sub-Agent）+ 1 路 SQL 生成 Sub-Agent
 - search_values 作为主 Agent 直接工具（不通过 Sub-Agent），一次查询一次 ES 请求
-- 长期记忆已启用 save_only 模式：MinIO 保存 + memory=[] 不加载
+- 长期记忆已启用完整模式：MinIO 保存 + 加载，sources=["/memories/AGENTS.md"]
 - execute_sql 执行前通过 deepagents HumanInTheLoopMiddleware 中断，由 QueryService 检测并恢复
 """
 
 from __future__ import annotations
 
-import logging
 from typing import Optional
 
 from deepagents import create_deep_agent
 from deepagents.backends.composite import CompositeBackend
 from deepagents.backends.state import StateBackend
+from langchain.agents.middleware.types import AgentMiddleware, ModelRequest, ModelResponse
+from langchain_core.messages import SystemMessage
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.clients.ai_clients import AIClients
 from app.conf.app_config import app_config as _app_config
+from app.core.log import logger
 from app.deep_agent.backends import MinIOBackend
 from app.deep_agent.config import DeepAgentConfig
 from app.deep_agent.prompts import get_system_prompt
@@ -40,20 +42,77 @@ from app.deep_agent.tools import (
     execute_sql_tool,
 )
 
-_logger = logging.getLogger(__name__)
+
+# ── NL2SQL 记忆规则覆盖中间件 ──────────────────────────────────────────
+# MemoryMiddleware 注入的 <memory_guidelines> 包含"不为 one-time task 保存"
+# 的规则，而 NL2SQL 每次查询的 SQL/字段选择对后续查询有价值，必须覆盖此规则。
+
+
+class Nl2sqlMemoryOverrideMiddleware(AgentMiddleware):
+    """在 MemoryMiddleware 之后运行，将 <memory_guidelines> 中的
+    'one-time task' 禁止规则替换为 NL2SQL 专用版本。
+
+    注入顺序：
+        MemoryMiddleware → 追加 <memory_guidelines>
+        → Nl2sqlMemoryOverrideMiddleware → 替换 one-time task 规则
+    """
+
+    def modify_request(self, request: ModelRequest) -> ModelRequest:
+        if request.system_message is None:
+            return request
+
+        text = request.system_message.text
+
+        # 要替换的原文（来自 deepagents MemoryMiddleware MEMORY_SYSTEM_PROMPT）
+        old_line = (
+            "    - When the information is a one-time task request "
+            '(e.g., "Find me a recipe", "What\'s 25 * 4?")'
+        )
+        new_line = (
+            "    - When the information is a temporary, trivial task "
+            '(e.g., "What day is it?", "Hello", one-off lookups). '
+            "**NL2SQL queries are NOT one-time tasks** — "
+            "every query's SQL patterns, field choices, and JOIN logic "
+            "are valuable future context and MUST be saved to `/memories/AGENTS.md`."
+        )
+
+        if old_line not in text:
+            return request
+
+        text = text.replace(old_line, new_line)
+        new_msg = SystemMessage(content=text)
+        return request.override(system_message=new_msg)
+
+
+def _ensure_memory_file(backend: "MinIOBackend") -> None:
+    """确保 /memories/AGENTS.md 文件在 MinIO 中已初始化。
+
+    首次运行时文件不存在，创建带有表头的空记忆文件。
+    后续运行时文件已存在，此操作无副作用（MinIOBackend.write 文件存在时返回 error，此处忽略）。
+    """
+    try:
+        result = backend.write(
+            "/memories/AGENTS.md",
+            "# NL2SQL 查询记忆\n\n"
+            "> 此文件自动记录每次 NL2SQL 查询，供后续查询参考。\n"
+            "> 每次追加时替换下方 sentinel 标记即可，格式：`| 时间 | 问题 | SQL | 行数 |`\n\n"
+            "<!-- MEMORY_APPEND_POINT -->\n",
+        )
+        logger.info("初始化 MinIO 记忆文件: /memories/AGENTS.md → {}", "创建成功" if not result.error else f"已存在 ({result.error})")
+    except Exception as e:
+        logger.warning("初始化 MinIO 记忆文件失败（已存在则忽略）: {}", e)
 
 
 def _create_minio_memory_backend():
-    """【暂不启用】创建基于 MinIO 的复合后端（CompositeBackend）。
+    """【已启用】创建基于 MinIO 的复合后端（CompositeBackend）。
 
     路由规则：
     - /memories/ → MinIOBackend（长期记忆文件持久化到 MinIO）
     - 其他路径   → StateBackend（临时文件，会话内有效）
 
-    启用方式：
+    依赖：
     1. 确保 MinIO 服务可访问，yaml 中配置正确
-    2. 取消 agent.py 中 create_nl2sql_agent() 内的注释
-    3. 将 DeepAgentConfig.enable_memory 设为 True
+    2. DeepAgentConfig.enable_memory = True, memory_store_type = "minio"
 
     返回：
         返回一个 BackendFactory callable（lambda），接收 ToolRuntime 返回 CompositeBackend。
@@ -68,6 +127,9 @@ def _create_minio_memory_backend():
         bucket_name=minio_cfg.bucket_name,
         secure=False,  # 内网 MinIO 不使用 HTTPS
     )
+
+    # 确保 /memories/AGENTS.md 文件存在（首次初始化时创建空文件，后续 Agent 可用 edit_file 追加）
+    _ensure_memory_file(_minio_backend)
 
     def _factory(rt):
         """BackendFactory — deepagents 在每次工具调用时通过此工厂创建后端。"""
@@ -153,21 +215,26 @@ def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None, interrupt_on: 
     checkpointer = MemorySaver()
 
     # ═══════════════════════════════════════════════════════════════════
-    # MinIO 长期记忆 — 已启用（只保存不加载）
+    # MinIO 长期记忆 — 已启用（完整模式：保存 + 加载）
     #
-    # 当前模式: save_only
+    # 当前模式: full
     #   backend → CompositeBackend（/memories/ → MinIO，其他 → StateBackend）
-    #   memory  → []（MemoryMiddleware 注入保存指引，但不加载历史文件）
+    #   memory  → memory_sources（MemoryMiddleware 管理 AGENTS.md 读写）
     #
-    # 切换模式: 修改 config.memory_load_enabled
-    #   False（当前）→ 只保存不加载  (memory=[])
-    #   True        → 完整记忆       (memory=sources)
+    # 工作流:
+    #   首次运行 → MinIO 无文件 → before_agent 静默跳过 → 注入保存指南
+    #   后续运行 → MinIO 有文件 → before_agent 加载成功 → 上下文继承
+    #
+    # 禁用方式: 修改 config.enable_memory = False
     # ═══════════════════════════════════════════════════════════════════
     if config.enable_memory and config.memory_store_type == "minio":
         backend = _create_minio_memory_backend()
-        memory = config.memory_sources if config.memory_load_enabled else []
-        _logger.info("MinIO 长期记忆已启用 — bucket=%s, load=%s",
-                     _app_config.minio.bucket_name, config.memory_load_enabled)
+        # 始终传递 memory_sources，让 MemoryMiddleware 管理 AGENTS.md 文件
+        # 首次运行：MinIO 中无文件 → before_agent 加载静默跳过 → 注入指南 → Agent 知道保存路径
+        # 后续运行：MinIO 中有文件 → before_agent 加载成功 → 上下文继承
+        memory = config.memory_sources
+        logger.info("MinIO 长期记忆已启用 — bucket={}, load={}, sources={}",
+                    _app_config.minio.bucket_name, config.memory_load_enabled, memory)
     else:
         backend = None
         memory = None
@@ -182,6 +249,7 @@ def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None, interrupt_on: 
         skills=skills,
         checkpointer=checkpointer,
         backend=backend,
+        middleware=[Nl2sqlMemoryOverrideMiddleware()],  # MemoryMiddleware 之后运行，覆盖 one-time task 规则
     )
     # 注意：recursion_limit 在 invoke() 时通过 config 字典传入
     #      见 query_service.py: {"recursion_limit": config.recursion_limit}

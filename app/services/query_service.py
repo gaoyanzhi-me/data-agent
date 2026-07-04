@@ -431,7 +431,7 @@ class QueryService:
             # 主 Agent 正在决策——当前没有活跃的工具调用（_tool_start_times 为空）
             # 且 SQL 尚未执行，说明用户在等 Agent 分析结果。推送提示避免前端空白。
             if not self._sql_executed and not self._tool_start_times:
-                return _sse_data({"stage": "AI 正在分析结果中，请稍候..."})
+                return _sse_data({"stage": "AI 正在分析中，请稍候..."})
             return None
 
         # ---- Tool 开始 ----
