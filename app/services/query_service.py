@@ -147,6 +147,7 @@ class QueryService:
         self._rejected_sql: str = ""
         self._was_rejected: bool = False
         self._reject_reason: str = ""
+        self._was_cancelled: bool = False
 
     async def query(
         self,
@@ -184,6 +185,7 @@ class QueryService:
         self._rejected_sql = ""
         self._was_rejected = False
         self._reject_reason = ""
+        self._was_cancelled = False
         # 清空表结构缓存，保证每次查询都会重新拉取一次，本次查询内重复调用则命中缓存
         clear_table_schema_cache()
 
@@ -292,7 +294,7 @@ class QueryService:
                     except asyncio.TimeoutError:
                         logger.warning("[HITL] 审批超时: approval_id={}", approval_id)
                         _pending_hitl.pop(approval_id, None)
-                    decision = _pending_hitl.pop(approval_id, {"approved": False, "reason": "用户确认超时，已取消执行"})
+                    decision = _pending_hitl.pop(approval_id, {"approved": False, "reason": "异常断开，已取消执行"})
 
                     if decision.get("approved"):
                         logger.info("[HITL] 用户批准: approval_id={}", approval_id)
@@ -347,8 +349,10 @@ class QueryService:
                     break
                 yield item
         except asyncio.CancelledError:
-            logger.warning("Query cancelled by client")
-            yield _sse_data({"error": "查询已取消"})
+            logger.warning("Query cancelled by client (SSE connection closed)")
+            self._was_cancelled = True
+            # 不 yield：客户端已断开，yield 会再次触发 CancelledError
+            # 直接进入 finally 等待后台任务完成，保证 rejected_sql/was_rejected 被正确设置
         except Exception as e:
             logger.exception("Query execution failed")
             yield _sse_data({"error": f"查询执行失败: {e}"})
@@ -394,6 +398,11 @@ class QueryService:
     def reject_reason(self) -> str:
         """用户拒绝的原因（如：用户取消、用户确认超时，已取消执行）。"""
         return self._reject_reason
+
+    @property
+    def was_cancelled(self) -> bool:
+        """本次查询中客户端是否异常断开（SSE 连接中止）。"""
+        return self._was_cancelled
 
     # -------- 事件映射 --------
 

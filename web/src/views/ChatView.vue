@@ -299,7 +299,7 @@ async function handleSend(text: string) {
         // 浏览器标签页关闭/刷新时，自动发送取消请求
         function onBeforeUnload() {
           const blob = new Blob(
-            [JSON.stringify({ approval_id: approval.approval_id, approved: false, reason: '用户关闭页面，已取消执行' })],
+            [JSON.stringify({ approval_id: approval.approval_id, approved: false, reason: '异常断开，已取消执行' })],
             { type: 'application/json' }
           )
           navigator.sendBeacon('/api/talk/query/approve', blob)
@@ -350,7 +350,7 @@ async function handleSend(text: string) {
           } else if (action === 'cancel') {
             reason = '用户取消'
           } else {
-            reason = '用户关闭弹窗'
+            reason = '用户关闭弹窗，已取消执行'
           }
           await approveExecution({ approval_id: approval.approval_id, approved: false, reason })
           aiMsg.stage = `SQL 执行已取消: ${reason}`

@@ -102,43 +102,54 @@ async def query(body: QuerySchema):
         executed_sql = ""
         row_count = 0
 
-        # 流式输出 Agent 事件
-        async for sse_line in query_service.query(
-                body.query,
-                session_id=user_session_id,
-        ):
-            yield sse_line
+        try:
+            # 流式输出 Agent 事件
+            async for sse_line in query_service.query(
+                    body.query,
+                    session_id=user_session_id,
+            ):
+                yield sse_line
+        finally:
+            # 流结束后：读取执行信息（finally 保证即使客户端断开也会保存对话）
+            task_id = query_service.task_id
+            executed_sql = query_service.executed_sql
+            row_count = query_service.executed_row_count
+            actual_session_id = query_service.session_id
+            error_msg = None
+            # 人在回路：用户拒绝执行时，保存 SQL + 错误信息
+            if query_service.was_rejected:
+                executed_sql = query_service.rejected_sql
+                row_count = 0
+                error_msg = query_service.reject_reason or "用户拒绝执行，sql已保存"
+            # 客户端异常断开（SSE 连接中断）
+            elif query_service.was_cancelled:
+                error_msg = "异常断开，已取消执行"
 
-        # 流结束后：读取执行信息
-        task_id = query_service.task_id
-        executed_sql = query_service.executed_sql
-        row_count = query_service.executed_row_count
-        actual_session_id = query_service.session_id
-        error_msg = None
-        # 人在回路：用户拒绝执行时，保存 SQL + 错误信息
-        if query_service.was_rejected:
-            executed_sql = query_service.rejected_sql
-            row_count = 0
-            error_msg = query_service.reject_reason or "用户拒绝执行，sql已保存"
+            # 确定最终 error 信息
+            if error_msg is None:
+                if query_service.was_cancelled:
+                    error_msg = "异常断开，已取消执行"
+                elif not executed_sql:
+                    error_msg = "SQL 未生成"
 
-        # 保存对话到 meta 库（使用单一数据库事务）
-        if task_id:
-            sql_hash = (
-                hashlib.sha256(executed_sql.encode()).hexdigest()
-                if executed_sql else None
-            )
-            async with mysql_client_manager_meta.session_factory() as meta_session:
-                async with meta_session.begin():
-                    chat_repo = ChatMysqlRepository(meta_session)
-                    await chat_repo.save_conversation(
-                        session_id=actual_session_id,
-                        task_id=task_id,
-                        user_query=body.query,
-                        sql_text=executed_sql if executed_sql else None,
-                        sql_hash=sql_hash,
-                        error=error_msg if executed_sql else "SQL 未生成",
-                        row_count=row_count if executed_sql else None,
-                    )
+            # 保存对话到 meta 库（使用单一数据库事务）
+            if task_id:
+                sql_hash = (
+                    hashlib.sha256(executed_sql.encode()).hexdigest()
+                    if executed_sql else None
+                )
+                async with mysql_client_manager_meta.session_factory() as meta_session:
+                    async with meta_session.begin():
+                        chat_repo = ChatMysqlRepository(meta_session)
+                        await chat_repo.save_conversation(
+                            session_id=actual_session_id,
+                            task_id=task_id,
+                            user_query=body.query,
+                            sql_text=executed_sql if executed_sql else None,
+                            sql_hash=sql_hash,
+                            error=error_msg,
+                            row_count=row_count if executed_sql else None,
+                        )
 
     return StreamingResponse(
         generate(),
