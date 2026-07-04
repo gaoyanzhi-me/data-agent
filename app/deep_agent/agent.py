@@ -17,6 +17,7 @@ from __future__ import annotations
 from typing import Optional
 
 from deepagents import create_deep_agent
+from langgraph.checkpoint.memory import MemorySaver
 
 from app.clients.ai_clients import AIClients
 from app.deep_agent.config import DeepAgentConfig
@@ -51,7 +52,7 @@ def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None, interrupt_on: 
     if config is None:
         config = DeepAgentConfig.from_app_config()
     if interrupt_on is None:
-        interrupt_on = {"execute_sql": True}  # deepagents HumanInTheLoopMiddleware 拦截 execute_sql
+        interrupt_on = {"execute_sql_tool": True}  # deepagents HumanInTheLoopMiddleware 拦截 execute_sql_tool
 
     # 1. 创建主 Agent 的 LLM 实例（Pro — 关键决策）
     main_model = AIClients.get_llm_client(
@@ -103,6 +104,8 @@ def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None, interrupt_on: 
     #    - subagents: 各 Sub-Agent 已注入 fast_model (Flash，轻量任务)
     #    - interrupt_on: execute_sql 执行前需要人工审批（测试时可禁用）
     #    - memory: 长期记忆暂不启用（每次 invoke() 创建全新上下文）
+    #    - checkpointer: MemorySaver — interrupt() 需要保存/恢复图状态
+    checkpointer = MemorySaver()
     agent = create_deep_agent(
         model=main_model,
         tools=tools,
@@ -111,6 +114,7 @@ def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None, interrupt_on: 
         interrupt_on=interrupt_on,
         memory=None,               # 长期记忆：保留但不启用
         skills=skills,             # Phase 2 启用两个技能
+        checkpointer=checkpointer, # Phase 5: 人在回路中断需要 checkpointer
     )
     # 注意：recursion_limit 在 invoke() 时通过 config 字典传入
     #      见 query_service.py: {"recursion_limit": config.recursion_limit}

@@ -324,7 +324,7 @@ llm:              # LLM 配置
 ```python
 max_turns: 20           # 最大 Agent 循环轮数
 recursion_limit: 150    # LangGraph 图执行步数上限
-interrupt_on: { "execute_sql": True }  # SQL 执行需人工审批
+interrupt_on: { "execute_sql_tool": True }  # SQL 执行需人工审批
 recall_top_k: 5         # 向量召回结果数
 score_threshold: 0.5    # 相似度阈值
 sub_agent_max_turns: 1  # Sub-Agent 工具调用轮数上限
