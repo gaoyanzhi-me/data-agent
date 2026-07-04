@@ -16,6 +16,7 @@ Phase 5 改造：
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import math
 import uuid
@@ -133,7 +134,10 @@ async def query(body: QuerySchema):
                     error_msg = "SQL 未生成"
 
             # 保存对话到 meta 库（使用单一数据库事务）
-            if task_id:
+            # 用 asyncio.shield 保护，防止 StreamingResponse 取消时中断保存
+            async def _save_conversation():
+                if not task_id:
+                    return
                 sql_hash = (
                     hashlib.sha256(executed_sql.encode()).hexdigest()
                     if executed_sql else None
@@ -150,6 +154,13 @@ async def query(body: QuerySchema):
                             error=error_msg,
                             row_count=row_count if executed_sql else None,
                         )
+            try:
+                await asyncio.shield(_save_conversation())
+            except asyncio.CancelledError:
+                # shield 内部的 coroutine 会继续执行，无需创建新任务
+                raise
+            except Exception as e:
+                logger.warning("save_conversation failed: {}", e)
 
     return StreamingResponse(
         generate(),
