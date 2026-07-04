@@ -97,8 +97,6 @@ async def extract_keywords_tool(query: str) -> str:
         end = content.rfind("}") + 1
         if start != -1 and end != 0:
             content = content[start:end]
-
-    logger.info(f"提取关键词结果: {content}")
     return content
 
 # 注意：此 Tool 与三个 recall Sub-Agent 完全解耦。

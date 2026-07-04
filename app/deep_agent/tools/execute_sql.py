@@ -88,8 +88,6 @@ def _extract_sql(text: str) -> str:
     - ``` ... ```  markdown 代码块（无语言标注）
     - 裸 SQL 语句
     """
-    # 打印传入的sql语句信息
-    logger.info(f"传入的sql语句信息: {text}")
     text = text.strip()
     # 尝试匹配 ```sql ... ``` 代码块
     m = re.search(r'```sql\s*\n?(.*?)\n?\s*```', text, re.DOTALL | re.IGNORECASE)
