@@ -191,20 +191,31 @@ class SqlGeneratorLimitMiddleware(AgentMiddleware):
 def _ensure_memory_file(backend: "MinIOBackend") -> None:
     """确保 /memories/AGENTS.md 文件在 MinIO 中已初始化。
 
-    首次运行时文件不存在，创建带有表头的空记忆文件。
-    后续运行时文件已存在，此操作无副作用（MinIOBackend.write 文件存在时返回 error，此处忽略）。
+    先检查文件是否存在，不存在才创建，存在则跳过。
     """
+    file_path = "/memories/AGENTS.md"
+
+    # 检查文件是否已存在
+    read_result = backend.read(file_path, limit=1)
+    if "not found" not in read_result.lower():
+        logger.debug("MinIO 记忆文件已存在，跳过初始化: {}", file_path)
+        return
+
+    # 文件不存在，创建
     try:
         result = backend.write(
-            "/memories/AGENTS.md",
+            file_path,
             "# NL2SQL 查询记忆\n\n"
             "> 此文件自动记录每次 NL2SQL 查询，供后续查询参考。\n"
             "> 每次追加时替换下方 sentinel 标记即可，格式：`| 时间 | 问题 | SQL | 行数 |`\n\n"
             "<!-- MEMORY_APPEND_POINT -->\n",
         )
-        logger.info("初始化 MinIO 记忆文件: /memories/AGENTS.md → {}", "创建成功" if not result.error else f"已存在 ({result.error})")
+        if result.error:
+            logger.warning("创建 MinIO 记忆文件失败: {} → {}", file_path, result.error)
+        else:
+            logger.info("创建 MinIO 记忆文件: {}", file_path)
     except Exception as e:
-        logger.warning("初始化 MinIO 记忆文件失败（已存在则忽略）: {}", e)
+        logger.warning("创建 MinIO 记忆文件异常: {}", e)
 
 
 def _create_minio_memory_backend():
