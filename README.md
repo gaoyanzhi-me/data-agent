@@ -324,7 +324,7 @@ llm:              # LLM 配置
 ```python
 max_turns: 20           # 最大 Agent 循环轮数
 recursion_limit: 150    # LangGraph 图执行步数上限
-interrupt_on: { "execute_sql_tool": True }  # SQL 执行需人工审批
+interrupt_on: { "execute_sql_tool": True }  # SQL 执行需人工审批（30s 超时自动取消）
 recall_top_k: 5         # 向量召回结果数
 score_threshold: 0.5    # 相似度阈值
 sub_agent_max_turns: 1  # Sub-Agent 工具调用轮数上限
@@ -343,7 +343,7 @@ sub_agent_max_turns: 1  # Sub-Agent 工具调用轮数上限
 - **SSE 流式输出** — 整个查询过程实时推送进度，避免长时间等待
 - **对话限制在入口** — API 入口处检查消息数（10 组对话上限），超限直接 429，不消耗 Agent 资源
 - **不带 SQL 的历史** — 历史详情接口排除 sql/sql_hash 字段，防止泄露
-- **人在回路审批** — execute_sql 执行前通过 interrupt_on 机制暂停 Agent，等待用户审批确认后继续
+- **人在回路审批** — execute_sql 执行前通过 interrupt_on 机制暂停 Agent，弹窗确认后继续，支持 30s 超时自动取消、标签页关闭自动兜底
 
 ## 前端页面
 
@@ -375,6 +375,43 @@ sub_agent_max_turns: 1  # Sub-Agent 工具调用轮数上限
 | 首页行数 | 20 条 | execute_sql 默认 LIMIT 20 |
 | 分页上限 | page_size ≤ 100 | 防止单次查询过大 |
 | task_id 有效期 | 24h（预留） | 设计完备，暂不实施 |
+
+## 人在回路 (Human-in-the-Loop)
+
+### 审批流程
+
+```
+SQL 生成完成 → 弹窗显示 "SQL 已成功生成，是否执行"
+    │
+    ├── 点击"执行" → Agent 继续执行 SQL
+    ├── 点击"取消" → 保存 SQL + error，跳过执行
+    ├── 关闭弹窗   → 同取消
+    └── 30s 超时   → 自动取消，保存 SQL + error: "用户确认超时，已取消执行"
+```
+
+### 异常断开兜底
+
+| 场景 | 处理方式 | error 内容 |
+|------|---------|-----------|
+| 弹窗等待期间关闭标签页 | `beforeunload` + `sendBeacon` 自动发送取消请求 | 异常断开，已取消执行 |
+| 后端 35s 无决策（客户端崩溃/断网） | 后端超时自动取消 | 异常断开，已取消执行 |
+| SQL 已生成但断开 | 保存 SQL + error | 异常断开，已取消执行 |
+| SQL 未生成即断开 | 只保存 error，sql_text 为空 | 异常断开，已取消执行 |
+
+> 前后端双重超时（前端 30s + 后端 35s）+ `sendBeacon` + `asyncio.shield` 多层保护，确保任何断开场景都能保存对话记录。
+
+## SQL 生成规范
+
+### 查询维度回显
+
+**WHERE 中的每个过滤维度都必须在 SELECT 中输出**，让用户从结果中直接确认数据归属：
+
+```
+用户："统计华北地区2025年1月销售的商品、销量和销售金额"
+结果列：地区 | 月份 | 商品 | 销量 | 销售金额
+```
+
+全局汇总查询（如"全公司总GMV"）不受此规则影响。
 
 ## 测试
 
