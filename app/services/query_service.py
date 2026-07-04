@@ -426,6 +426,14 @@ class QueryService:
         run_id = event.get("run_id", "")
         data = event.get("data", {})
 
+        # ---- LLM 开始思考（空窗期提示）----
+        if event_type == "on_chat_model_start":
+            # 主 Agent 正在决策——当前没有活跃的工具调用（_tool_start_times 为空）
+            # 且 SQL 尚未执行，说明用户在等 Agent 分析结果。推送提示避免前端空白。
+            if not self._sql_executed and not self._tool_start_times:
+                return _sse_data({"stage": "AI 正在分析结果中，请稍候..."})
+            return None
+
         # ---- Tool 开始 ----
         if event_type == "on_tool_start":
             # 过滤 deepagents 内部工具（ls/glob/grep 等），不向前端推送
@@ -442,6 +450,7 @@ class QueryService:
                         stage_desc = STAGE_MAP.get(subagent_type, subagent_type)
                         display_name = f"正在优化 SQL 查询语句..."
                         logger.info("--- {} --- 开始 ---", display_name)
+                        self._tool_start_times[(tool_name, run_id)] = time.time()
                         return _sse_data({"stage": display_name})
                 stage_desc = STAGE_MAP.get(subagent_type, subagent_type)
                 display_name = f"执行任务：{stage_desc}"
