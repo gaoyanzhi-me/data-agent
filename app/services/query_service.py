@@ -148,6 +148,8 @@ class QueryService:
         self._was_rejected: bool = False
         self._reject_reason: str = ""
         self._was_cancelled: bool = False
+        # sql-generator 调用次数计数器（首次生成 + 优化重试，最多 2 次）
+        self._sql_generator_call_count: int = 0
 
     async def query(
         self,
@@ -186,6 +188,7 @@ class QueryService:
         self._was_rejected = False
         self._reject_reason = ""
         self._was_cancelled = False
+        self._sql_generator_call_count = 0
         # 清空表结构缓存，保证每次查询都会重新拉取一次，本次查询内重复调用则命中缓存
         clear_table_schema_cache()
 
@@ -432,6 +435,14 @@ class QueryService:
             if tool_name == "task":
                 subagent_type = _extract_subagent_type(data)
                 self._task_subagent_types[run_id] = subagent_type
+                # 如果 sql-generator 被第二次调用（优化重试），换掉 stage 文案
+                if subagent_type == "sql-generator":
+                    self._sql_generator_call_count += 1
+                    if self._sql_generator_call_count == 2:
+                        stage_desc = STAGE_MAP.get(subagent_type, subagent_type)
+                        display_name = f"正在优化 SQL 查询语句..."
+                        logger.info("--- {} --- 开始 ---", display_name)
+                        return _sse_data({"stage": display_name})
                 stage_desc = STAGE_MAP.get(subagent_type, subagent_type)
                 display_name = f"执行任务：{stage_desc}"
                 # task 工具每次调用都是不同的 Sub-Agent，每次都打印"开始"
@@ -460,7 +471,12 @@ class QueryService:
             if tool_name == "task":
                 subagent_type = self._task_subagent_types.pop(run_id, "task")
                 stage_desc = STAGE_MAP.get(subagent_type, subagent_type)
-                display_name = f"任务完成：{stage_desc}，耗时 {elapsed}"
+                # sql-generator 第二次调用（优化重试）→ 用优化完成文案
+                if subagent_type == "sql-generator" and self._sql_generator_call_count == 2:
+                    display_name = f"SQL 优化完成 ✓，耗时 {elapsed}"
+                else:
+                    # 避免在 HITL 流程中让用户误以为"整体任务已完成"
+                    display_name = f"{stage_desc} ✓，耗时 {elapsed}"
                 logger.info("--- {} ---", display_name)
             else:
                 stage_desc = STAGE_MAP.get(tool_name, tool_name)

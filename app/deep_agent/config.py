@@ -26,7 +26,7 @@ class DeepAgentConfig:
     max_tokens: int = 4096
 
     # Agent 配置
-    max_turns: int = 20  # 最大 Agent 循环轮数（防止无限循环）
+    max_turns: int = 10  # 最大 Agent 循环轮数（正常流程 5 轮，10 轮有充裕余量防超时）
     recursion_limit: int = 150  # LangGraph 图执行步数上限（LangGraph 默认 25，deepagents 中间件消耗更多步数，需显式传入）
     interrupt_on: dict = field(default_factory=lambda: {"execute_sql_tool": True})  # deepagents 级别中断配置
 
