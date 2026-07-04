@@ -14,13 +14,14 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Optional
 
 from deepagents import create_deep_agent
 from deepagents.backends.composite import CompositeBackend
 from deepagents.backends.state import StateBackend
-from langchain.agents.middleware.types import AgentMiddleware, ModelRequest, ModelResponse
-from langchain_core.messages import SystemMessage
+from langchain.agents.middleware.types import AgentMiddleware, ModelRequest
+from langchain_core.messages import SystemMessage, ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.clients.ai_clients import AIClients
@@ -41,6 +42,61 @@ from app.deep_agent.tools import (
     get_db_context_tool,
     execute_sql_tool,
 )
+
+# ── MinIO 记忆后端（模块级单例）───────────────────────────────────────
+# 延迟初始化，首次调用 create_nl2sql_agent 时创建，之后所有 Agent 和
+# query_router 共享同一连接。
+
+_minio_memory_backend: Optional[MinIOBackend] = None
+
+
+def get_minio_memory_backend() -> Optional[MinIOBackend]:
+    """获取 MinIO 记忆后端（模块级单例）。"""
+    return _minio_memory_backend
+
+
+def append_memory_entry(user_query: str, sql: str, row_count: int) -> bool:
+    """将一次查询记录追加到 MinIO /memories/AGENTS.md。
+
+    在 query_router 保存完对话后调用，100% 可靠，不依赖 Agent 行为。
+
+    Args:
+        user_query: 用户原始问题
+        sql: 生成的 SQL（换行会被空格替代）
+        row_count: 查询返回的行数
+
+    Returns:
+        True 如果写入成功
+    """
+    global _minio_memory_backend
+    if _minio_memory_backend is None:
+        logger.warning("MinIO 记忆后端未初始化，跳过记忆写入")
+        return False
+
+    # 当前 UTC 时间 → 北京时间字符串
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+    # SQL 压缩为一行（换行 → 空格，防破坏 Markdown 表格）
+    sql_oneline = sql.replace("\n", " ").replace("|", "\\|") if sql else "(无)"
+
+    # 用户问题中如有 | 也转义
+    query_safe = user_query.replace("|", "\\|")
+
+    edit_result = _minio_memory_backend.edit(
+        file_path="/memories/AGENTS.md",
+        old_string="<!-- MEMORY_APPEND_POINT -->",
+        new_string=(
+            f"| {now} | {query_safe} | {sql_oneline} | {row_count} 行 |\n"
+            "<!-- MEMORY_APPEND_POINT -->"
+        ),
+    )
+
+    if edit_result.error:
+        logger.warning("写入记忆失败: {}", edit_result.error)
+        return False
+
+    logger.info("记忆写入成功: {} → {} 行", user_query[:30], row_count)
+    return True
 
 
 # ── NL2SQL 记忆规则覆盖中间件 ──────────────────────────────────────────
@@ -84,6 +140,53 @@ class Nl2sqlMemoryOverrideMiddleware(AgentMiddleware):
         return request.override(system_message=new_msg)
 
 
+class SqlGeneratorLimitMiddleware(AgentMiddleware):
+    """限制 sql-generator Sub-Agent 最多调用 2 次（程序级硬拦截）。
+
+    System Prompt 已明确「sql-generator 最多 2 次，绝不可调用第 3 次」，
+    但 LLM（DeepSeek-V4-Pro）偶尔会违规。此中间件通过 wrap_tool_call 钩子
+    在工具调用层面前置拦截，第 3 次调用直接返回 ToolMessage 阻止执行，
+    并提示 Agent 立即调用 execute_sql_tool。"""
+
+    def __init__(self):
+        super().__init__()
+        self._count = 0  # 实例计数器（每个 query 创建新 Agent + 新中间件实例）
+
+    def _maybe_intercept(self, request):
+        """检查是否需要拦截，返回 ToolMessage 或 None。"""
+        tc = request.tool_call
+        if tc.get("name") != "task":
+            return None
+        args = tc.get("args", {})
+        if args.get("subagent_type") != "sql-generator":
+            return None
+        self._count += 1
+        if self._count >= 3:
+            logger.warning(
+                "⛔ sql-generator 已达上限（2次），拦截第 {} 次调用",
+                self._count,
+            )
+            return ToolMessage(
+                content="sql-generator 已调用上限（2次），"
+                        "请直接调用 execute_sql_tool 执行已有 SQL。"
+                        "禁止再次调用 sql-generator。",
+                tool_call_id=tc["id"],
+            )
+        return None
+
+    def wrap_tool_call(self, request, handler):
+        intercepted = self._maybe_intercept(request)
+        if intercepted is not None:
+            return intercepted
+        return handler(request)
+
+    async def awrap_tool_call(self, request, handler):
+        intercepted = self._maybe_intercept(request)
+        if intercepted is not None:
+            return intercepted
+        return await handler(request)
+
+
 def _ensure_memory_file(backend: "MinIOBackend") -> None:
     """确保 /memories/AGENTS.md 文件在 MinIO 中已初始化。
 
@@ -110,17 +213,17 @@ def _create_minio_memory_backend():
     - /memories/ → MinIOBackend（长期记忆文件持久化到 MinIO）
     - 其他路径   → StateBackend（临时文件，会话内有效）
 
-    依赖：
-    1. 确保 MinIO 服务可访问，yaml 中配置正确
-    2. DeepAgentConfig.enable_memory = True, memory_store_type = "minio"
+    同时将 MinIOBackend 实例赋值给模块级 _minio_memory_backend 单例，
+    供 query_router 中的 append_memory_entry() 使用。
 
     返回：
         返回一个 BackendFactory callable（lambda），接收 ToolRuntime 返回 CompositeBackend。
     """
+    global _minio_memory_backend
 
     minio_cfg = _app_config.minio
-    # 创建 MinIO 后端实例（单例，所有 Agent 共享同一个 MinIO 连接）
-    _minio_backend = MinIOBackend(
+    # 创建 MinIO 后端实例（单例，所有 Agent 和 query_router 共享同一个 MinIO 连接）
+    _minio_memory_backend = MinIOBackend(
         endpoint=minio_cfg.endpoint,
         access_key=minio_cfg.access_key,
         secret_key=minio_cfg.secret_key,
@@ -129,14 +232,14 @@ def _create_minio_memory_backend():
     )
 
     # 确保 /memories/AGENTS.md 文件存在（首次初始化时创建空文件，后续 Agent 可用 edit_file 追加）
-    _ensure_memory_file(_minio_backend)
+    _ensure_memory_file(_minio_memory_backend)
 
     def _factory(rt):
         """BackendFactory — deepagents 在每次工具调用时通过此工厂创建后端。"""
         return CompositeBackend(
             default=StateBackend(rt),  # 默认使用临时状态存储
             routes={
-                "/memories/": _minio_backend,  # 长期记忆目录 → MinIO 持久化
+                "/memories/": _minio_memory_backend,  # 长期记忆目录 → MinIO 持久化
             },
         )
 
@@ -249,7 +352,10 @@ def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None, interrupt_on: 
         skills=skills,
         checkpointer=checkpointer,
         backend=backend,
-        middleware=[Nl2sqlMemoryOverrideMiddleware()],  # MemoryMiddleware 之后运行，覆盖 one-time task 规则
+        middleware=[
+            SqlGeneratorLimitMiddleware(),          # 硬拦截 sql-generator 第 3 次调用
+            Nl2sqlMemoryOverrideMiddleware(),       # MemoryMiddleware 之后运行，覆盖 one-time task 规则
+        ],
     )
     # 注意：recursion_limit 在 invoke() 时通过 config 字典传入
     #      见 query_service.py: {"recursion_limit": config.recursion_limit}
@@ -257,4 +363,4 @@ def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None, interrupt_on: 
     return agent
 
 
-__all__ = ["create_nl2sql_agent"]
+__all__ = ["create_nl2sql_agent", "append_memory_entry", "get_minio_memory_backend"]

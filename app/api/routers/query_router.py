@@ -156,6 +156,14 @@ async def query(body: QuerySchema):
                         )
             try:
                 await asyncio.shield(_save_conversation())
+                # 写入 MinIO 长期记忆（直接 Python 操作，不依赖 Agent）
+                if executed_sql and not error_msg and not query_service.was_rejected:
+                    from app.deep_agent.agent import append_memory_entry
+                    append_memory_entry(
+                        user_query=body.query,
+                        sql=executed_sql,
+                        row_count=row_count or 0,
+                    )
             except asyncio.CancelledError:
                 # shield 内部的 coroutine 会继续执行，无需创建新任务
                 raise
