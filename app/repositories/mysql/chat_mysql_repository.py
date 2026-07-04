@@ -152,6 +152,7 @@ class ChatMysqlRepository:
             session_id=session_id,
             task_id=task_id,
             role="assistant",
+            query_text=user_query,  # 冗余存储，供 L1 缓存查询直接命中
             sql_text=sql_text,
             sql_hash=sql_hash,
             error=error,
