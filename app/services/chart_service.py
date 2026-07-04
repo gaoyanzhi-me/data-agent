@@ -18,12 +18,11 @@ from __future__ import annotations
 
 import hashlib
 import re
-from datetime import datetime, timedelta
+from datetime import datetime
 from enum import Enum
 from typing import Any
 
 from app.api.schemas.chart_schema import (
-    CategoryFilter,
     ChartConfig,
     FieldInfo,
     FieldMeta,
