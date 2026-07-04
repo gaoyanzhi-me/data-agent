@@ -120,7 +120,9 @@ async def query(body: QuerySchema):
                     mysql_client_manager_dw.init()
                 async with mysql_client_manager_dw.session_factory() as dw_session:
                     dw_repo = DwMySQLRepository(dw_session)
-                    data = await dw_repo.execute_sql(cached_sql)
+                    # 分页模式：LIMIT 20 + 总行数（与 execute_sql_tool 保持一致）
+                    limited_sql = f"SELECT * FROM ({cached_sql}) AS _lt LIMIT 20"
+                    data = await dw_repo.execute_sql(limited_sql)
                     count_sql = f"SELECT COUNT(*) AS total FROM ({cached_sql}) AS _cnt"
                     total = (await dw_repo.execute_sql(count_sql))[0]["total"]
 
