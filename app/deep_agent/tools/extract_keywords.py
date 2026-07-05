@@ -14,7 +14,6 @@ from langchain_core.tools import tool
 
 from app.clients.ai_clients import AIClients
 from app.conf.app_config import app_config
-from app.core.log import logger
 
 # ============================================================
 # 关键词提取提示词（内联，不依赖 app.prompt）

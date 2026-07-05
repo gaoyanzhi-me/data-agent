@@ -28,8 +28,6 @@ import io
 import json
 from typing import TYPE_CHECKING, Any
 
-from minio import Minio
-
 from deepagents.backends.protocol import (
     BackendProtocol,
     EditResult,
@@ -48,6 +46,7 @@ from deepagents.backends.utils import (
     perform_string_replacement,
     update_file_data,
 )
+from minio import Minio
 
 if TYPE_CHECKING:
     pass

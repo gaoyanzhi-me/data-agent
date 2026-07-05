@@ -205,11 +205,11 @@ async def query(body: QuerySchema):
             # - L2 历史参考命中 → 跳过（Section 4.3）
             # - 全新查询（无 L1/L2）→ 写入
             should_write_memory = (
-                task_id
-                and executed_sql
-                and not error_msg
-                and cached_sql is None                 # 跳过 L1 缓存命中
-                and not query_service.used_l2_reference  # 跳过 L2 参考命中
+                    task_id
+                    and executed_sql
+                    and not error_msg
+                    and cached_sql is None  # 跳过 L1 缓存命中
+                    and not query_service.used_l2_reference  # 跳过 L2 参考命中
             )
             if should_write_memory:
                 from app.deep_agent.agent import append_memory_entry
