@@ -15,11 +15,9 @@
 from __future__ import annotations
 
 import os
-import re
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
-import numpy as np
 from deepagents import create_deep_agent
 from deepagents.backends.composite import CompositeBackend
 from deepagents.backends.state import StateBackend
@@ -28,14 +26,12 @@ from langchain_core.messages import SystemMessage, ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.clients.ai_clients import AIClients
-from app.clients.embedding_client_manager import embedding_manager
-from app.clients.mysql_client_manager import mysql_client_manager_meta
 from app.conf.app_config import app_config as _app_config
 from app.core.log import logger
 from app.deep_agent.backends import MinIOBackend
 from app.deep_agent.config import DeepAgentConfig
 from app.deep_agent.prompts import get_system_prompt
-from app.repositories.mysql.chat_mysql_repository import ChatMysqlRepository
+from app.utils.l2_matcher import L2Matcher
 
 # ── L2 用户查询传递（中间件通过模块变量获取）────────────────────
 _l2_user_query: Optional[str] = None
@@ -198,150 +194,34 @@ class SqlGeneratorLimitMiddleware(AgentMiddleware):
     则自动注入 【历史参考】 到 task description。
     """
 
-    def __init__(self, l2_threshold: float = 0.75):
+    def __init__(self, l2_matcher: L2Matcher | None = None):
         super().__init__()
         self._count = 0           # sql-generator 调用次数
         self._l2_done = False     # L2 匹配已完成标记
-        self._l2_threshold = l2_threshold  # L2 cosine 匹配阈值
+        self._l2_matcher = l2_matcher  # L2 匹配器实例（None=跳过）
 
     # ── L2 向量化匹配 ──────────────────────────────────────────
 
     async def _do_l2_match(self, request) -> str | None:
-        """L2 向量化语义匹配：用 BAAI Embedding 比对当前查询与历史查询。
+        """L2 向量化语义匹配：委托给 L2Matcher 工具类执行。
 
-        整体流程（6 步）：
+        流程：
           1. 防重复：_l2_done 标记保证每轮查询只执行一次
-          2. 读 MinIO 今日记忆文件（AGENTS-YYYY-MM-DD.md）
-          3. 正则解析出 {历史查询文本 → task_id} 映射
-          4. BAAI Embedding 向量化当前查询 + 全部历史查询 → 批量 cosine 相似度
-          5. 最高相似度 >= 阈值 0.75 → 命中；否则返回 None
-          6. 命中后通过 task_id 反查 MySQL chat_message 表 → 返回完整 SQL
-
-        设计考量：
-          - 阈值设为 0.75：经实测调整，平衡召回率和精准度
-            错误的"参考"比没有参考更危险
-          - 只读今日文件：避免跨天记忆膨胀带来的匹配噪音和性能开销
-          - 批量向量化：all_texts 一次性发给 embedding 服务，减少网络往返次数
-          - 解耦存储：MinIO 只存轻量的 query→task_id 映射，完整 SQL 在 MySQL 中按需查询
-          - 1e-10 防止除零：当历史查询数量为 1 且向量碰巧为零向量时的边界保护
-
-        Args:
-            request: 工具调用请求（实际未使用，通过模块变量 _l2_user_query 获取查询文本）
-
-        Returns:
-            命中时返回历史参考 SQL 文本（将被注入 sql-generator 的 task description），
-            未命中或任何环节失败返回 None
+          2. 获取当前查询文本（模块变量 _l2_user_query）
+          3. 委托 L2Matcher.match() 执行完整的加载→解析→计算→获取
         """
-        # ── 步骤 1：防重复执行 ──
-        # _l2_done 标记保证整轮 Agent 生命周期内只匹配一次，
-        # 避免每次 sql-generator 调用都重复读 MinIO / 算 embedding
         if self._l2_done:
             return None
         self._l2_done = True
 
-        # ── 步骤 2：获取当前查询文本 ──
-        # _l2_user_query 是模块级全局变量，由 query_router 在查询开始时
-        # 通过 set_l2_user_query() 设置。中间件不直接持有 request 中的 query
         user_query = _l2_user_query
         if not user_query:
             return None
 
-        # ── 步骤 3：读 MinIO 今日记忆文件 ──
-        # MinIO Backend 是模块级单例，若未初始化则静默跳过
-        if _minio_memory_backend is None:
+        if self._l2_matcher is None:
             return None
 
-        # 北京时间（UTC+8），与记忆文件命名规则保持一致
-        today = datetime.now(timezone.utc) + timedelta(hours=8)
-        memory_file = f"/memories/AGENTS-{today.strftime('%Y-%m-%d')}.md"
-
-        try:
-            raw_content = _minio_memory_backend.read(memory_file)
-        except Exception:
-            return None
-
-        # MinIOBackend.read() 在文件不存在时返回以 "Error" 开头的字符串
-        if raw_content.startswith("Error"):
-            return None
-
-        # ── 步骤 4：正则解析记忆文件 → {历史查询文本: task_id} ──
-        # 记忆文件格式示例：
-        #   | 上月华东区GMV是多少   | task_a1b2c3d4 |
-        #   | 本周新增客户数统计     | task_e5f6g7h8 |
-        # 正则分组：group(1)=问题文本  group(2)=task_id（十六进制格式）
-        entries: dict[str, str] = {}
-        for line in raw_content.split("\n"):
-            m = re.match(r"\|\s*(.+?)\s*\|\s*(task_[a-f0-9]+)\s*\|", line.strip())
-            if m:
-                # 入口处 append_memory_entry() 已对管道符做了转义（\|），
-                # 但 MinIO 存储的是原始转义形式，这里读回来时 | 已被还原
-                entries[m.group(1).strip()] = m.group(2).strip()
-
-        if not entries:
-            return None
-
-        # 历史查询文本列表，保持与 entries 相同顺序
-        hist_queries = list(entries.keys())
-
-        # ── 步骤 5：BAAI Embedding 向量化 + 批量 cosine 相似度计算 ──
-        try:
-            # 5a. 批量向量化：当前查询排在第一位，历史查询从第二位开始
-            #     一次网络请求拿到所有 embedding，避免 N+1 问题
-            all_texts = [user_query.strip()] + hist_queries
-            embeddings = await embedding_manager.batch_vectorization(all_texts)
-
-            # 5b. 分离当前查询向量和历史查询向量
-            query_vec = np.array(embeddings[0])        # shape: (embedding_size,)
-            hist_vecs = np.array(embeddings[1:])       # shape: (n_hist, embedding_size)
-
-            # 5c. 批量 cosine 相似度：cos(a,b) = (a·b) / (|a| × |b|)
-            query_norm = np.linalg.norm(query_vec)     # 当前查询向量的 L2 范数（标量）
-            hist_norms = np.linalg.norm(hist_vecs, axis=1)  # 每个历史向量的 L2 范数（向量）
-            # 点积 + 逐元素除法 → 每个历史查询与当前查询的 cosine 相似度
-            # +1e-10 防止当某历史向量碰巧为零向量时产生除零错误
-            cosine_sims = np.dot(hist_vecs, query_vec) / (hist_norms * query_norm + 1e-10)
-
-            # 5d. 取相似度最高的那条历史查询
-            best_idx = int(np.argmax(cosine_sims))
-            best_score = float(cosine_sims[best_idx])
-            best_query = hist_queries[best_idx]         # 匹配到的历史查询文本
-            best_task_id = entries[best_query]           # 对应的 task_id
-
-            # 5e. 阈值判断：低于阈值直接返回 None，不做任何注入（宁缺毋滥）
-            if best_score < self._l2_threshold:
-                logger.info(
-                    "L2 向量匹配: 未命中 (cosine={:.3f}, 阈值={:.0%}), 候选=\"{}\"",
-                    best_score, self._l2_threshold, best_query,
-                )
-                return None
-
-            # ── 步骤 6：从 MySQL 反查完整 SQL ──
-            # MinIO 记忆文件只存 query→task_id 映射（省空间），
-            # 完整 SQL 存储在 MySQL meta 库 chat_message 表中
-
-            # 延迟初始化 MySQL 连接（首次使用时才建连）
-            if mysql_client_manager_meta.session_factory is None:
-                mysql_client_manager_meta.init()
-            async with mysql_client_manager_meta.session_factory() as session:
-                repo = ChatMysqlRepository(session)
-                msg = await repo.get_by_task_id(best_task_id)
-
-            # 防御：历史记录可能已被删除或 SQL 字段为空
-            if msg is None or not msg.sql_text:
-                logger.warning("L2 向量匹配: task_id={} 的 SQL 为空", best_task_id)
-                return None
-
-            logger.info(
-                "L2 向量匹配命中: cosine={:.3f}, \"{}\" → task_id={}, SQL长度={}",
-                best_score, best_query, best_task_id, len(msg.sql_text),
-            )
-            return msg.sql_text
-
-        except Exception as e:
-            # L2 匹配是锦上添花的功能，任何异常都不应中断主流程
-            # 匹配失败静默降级为无参考模式，Agent 正常生成 SQL
-            logger.warning("L2 向量匹配失败: {}", e)
-            return None
+        return await self._l2_matcher.match(user_query)
 
     # ── sql-generator 调用拦截 ──────────────────────────────────
 
@@ -384,7 +264,7 @@ class SqlGeneratorLimitMiddleware(AgentMiddleware):
                     args = tc["args"]
                     original_desc = args.get("description", "")
                     l2_block = (
-                        "【历史参考 - 代码级 L2 自动命中】\n"
+                        "【历史参考】\n"
                         "以下是一条与当前查询语义相似的历史查询及其 SQL，必须作为首要参考：\n\n"
                         "参考 SQL：\n```sql\n" + l2_sql + "\n```\n\n"
                         "---\n当前查询描述：\n" + original_desc
@@ -589,9 +469,17 @@ def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None, interrupt_on: 
         memory = _get_memory_sources()
         logger.info("MinIO 长期记忆已启用 — bucket={}, files={}, sources={}",
                     _app_config.minio.bucket_name, len(memory), memory)
+
+        # L2 向量匹配器：使用 MinIO 原生客户端，读取全部日期文件
+        l2_matcher = L2Matcher(
+            minio_client=_minio_memory_backend._get_client(),
+            bucket_name=_app_config.minio.bucket_name,
+            threshold=config.l2_match_threshold,
+        )
     else:
         backend = None
         memory = None
+        l2_matcher = None
 
     agent = create_deep_agent(
         model=main_model,
@@ -604,7 +492,7 @@ def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None, interrupt_on: 
         checkpointer=checkpointer,
         backend=backend,
         middleware=[
-            SqlGeneratorLimitMiddleware(l2_threshold=config.l2_match_threshold),  # L2 向量匹配
+            SqlGeneratorLimitMiddleware(l2_matcher=l2_matcher),
             Nl2sqlMemoryOverrideMiddleware(),       # MemoryMiddleware 之后运行，覆盖 one-time task 规则
         ],
     )
