@@ -23,7 +23,7 @@
         共 {{ pageInfo.total }} 条
       </span>
       <el-pagination
-        small
+        size="small"
         background
         layout="prev, pager, next"
         :total="pageInfo.total"

@@ -68,7 +68,7 @@
             </el-table>
             <div class="task-pagination" v-if="taskPages[task.task_id]">
               <el-pagination
-                small
+                size="small"
                 background
                 layout="prev, pager, next"
                 :total="taskPages[task.task_id].total"
