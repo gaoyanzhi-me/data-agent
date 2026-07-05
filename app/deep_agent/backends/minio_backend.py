@@ -416,7 +416,11 @@ class MinIOBackend(BackendProtocol):
                 data = client.get_object(self._bucket, object_key)
                 raw = data.read()
                 data.close()
-                responses.append(FileDownloadResponse(path=path, content=raw, error=None))
+                # 解码 JSON → file_data → 转纯文本（与 StateBackend 行为一致）
+                file_data = self._decode_file_data(raw)
+                content_str = file_data_to_string(file_data)
+                content_bytes = content_str.encode("utf-8")
+                responses.append(FileDownloadResponse(path=path, content=content_bytes, error=None))
             except Exception as e:
                 error_msg = str(e)
                 if "NoSuchKey" in error_msg or "not found" in error_msg.lower():

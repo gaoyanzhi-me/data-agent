@@ -120,6 +120,8 @@ async def query(body: QuerySchema):
                     mysql_client_manager_dw.init()
                 async with mysql_client_manager_dw.session_factory() as dw_session:
                     dw_repo = DwMySQLRepository(dw_session)
+                    # EXPLAIN 校验：表结构可能已变更，历史 SQL 可能不兼容
+                    await dw_repo.validate_sql(cached_sql)
                     # 分页模式：LIMIT 20 + 总行数（与 execute_sql_tool 保持一致）
                     limited_sql = f"SELECT * FROM ({cached_sql}) AS _lt LIMIT 20"
                     data = await dw_repo.execute_sql(limited_sql)
@@ -147,7 +149,7 @@ async def query(body: QuerySchema):
                     }
                 }) + "\n\n")
             except Exception:
-                logger.warning("缓存 SQL 执行失败，回退到 Agent 流程")
+                logger.warning("缓存 SQL 校验/执行失败，回退到 Agent 流程")
                 cached_sql = None  # 标记回退
                 executed_sql = ""
                 row_count = 0
@@ -198,14 +200,25 @@ async def query(body: QuerySchema):
 
         try:
             await asyncio.shield(_save_conversation())
-            # 写入 MinIO 长期记忆
-            if executed_sql and not error_msg:
+            # 写入 MinIO 长期记忆（条件写入）
+            # - L1 缓存命中（cached_sql 非空）→ 跳过（Section 3.5）
+            # - L2 历史参考命中 → 跳过（Section 4.3）
+            # - 全新查询（无 L1/L2）→ 写入
+            should_write_memory = (
+                task_id
+                and executed_sql
+                and not error_msg
+                and cached_sql is None                 # 跳过 L1 缓存命中
+                and not query_service.used_l2_reference  # 跳过 L2 参考命中
+            )
+            if should_write_memory:
                 from app.deep_agent.agent import append_memory_entry
                 append_memory_entry(
                     user_query=body.query,
-                    sql=executed_sql,
-                    row_count=row_count or 0,
+                    task_id=task_id,
                 )
+            elif query_service.used_l2_reference:
+                logger.info("L2 参考命中，跳过 MinIO 记忆写入")
         except asyncio.CancelledError:
             raise
         except Exception as e:

@@ -222,17 +222,42 @@ POST /api/talk/query  ← 自然语言查询（SSE 流式返回首页 20 条 + s
 | 方法 | 路径 | 用途 |
 |------|------|------|
 | POST | `/api/talk/query` | 自然语言查询（SSE 流式） |
+| POST | `/api/talk/query/approve` | 人在回路审批（execute_sql 中断确认） |
 | GET | `/api/talk/query/page` | 分页翻页 |
-| POST | `/api/talk/query/approve` | 人在回路审批（execute_sql） |
 
 **POST /api/talk/query 请求体：**
 
 ```json
 {
   "query": "上月华东区 GMV 是多少",
-  "session_id": "sess_a1b2c3"
+  "session_id": "sess_a1b2c3",
+  "disable_interrupt": false
 }
 ```
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `query` | string | 自然语言查询 |
+| `session_id` | string | 会话 ID（可选，不传则自动生成） |
+| `disable_interrupt` | bool | 是否跳过人在回路审批（默认 false，即启用审批） |
+
+**POST /api/talk/query/approve 请求体：**
+
+```json
+{
+  "approval_id": "hitl_a1b2c3d4",
+  "approved": true,
+  "reason": ""
+}
+```
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `approval_id` | string | 审批 ID（来自 SSE `approval_required` 事件） |
+| `approved` | bool | true=批准执行，false=拒绝 |
+| `reason` | string | 拒绝原因（approved=false 时填写） |
+
+> **工作流：** 查询 SSE 流中收到 `approval_required` 事件 → 前端弹窗显示 SQL → 用户点击"执行"调用 approve 接口 → Agent 恢复执行 (Command resume)。点击"取消"/关闭弹窗/30s 超时 → 自动拒绝。
 
 **SSE 响应格式：**
 
@@ -322,12 +347,24 @@ llm:              # LLM 配置
 ### Agent 运行时配置（DeepAgentConfig）
 
 ```python
-max_turns: 20           # 最大 Agent 循环轮数
-recursion_limit: 150    # LangGraph 图执行步数上限
-interrupt_on: { "execute_sql_tool": True }  # SQL 执行需人工审批（30s 超时自动取消）
-recall_top_k: 5         # 向量召回结果数
-score_threshold: 0.5    # 相似度阈值
-sub_agent_max_turns: 1  # Sub-Agent 工具调用轮数上限
+max_turns: 10            # 最大 Agent 循环轮数
+recursion_limit: 150     # LangGraph 图执行步数上限
+interrupt_on: dict       # 中断配置：{"execute_sql_tool": True} 默认启用审批，{} 跳过中断
+enable_memory: True      # 长期记忆开关（MinIO 持久化）
+memory_sources: list     # 记忆文件路径 ["/memories/AGENTS.md"]
+recall_top_k: 5          # 向量召回结果数
+score_threshold: 0.5     # 相似度阈值
+sub_agent_max_turns: 1   # Sub-Agent 工具调用轮数上限
+```
+
+**中断控制：**
+
+```python
+# 默认：对 execute_sql_tool 启用人在回路审批
+agent = create_nl2sql_agent()
+
+# 禁用：跳过人工审批，SQL 直接执行（测试/调试用）
+agent = create_nl2sql_agent(interrupt_on={})
 ```
 
 ## 关键设计决策
@@ -335,7 +372,9 @@ sub_agent_max_turns: 1  # Sub-Agent 工具调用轮数上限
 - **Deep Agents 框架** — 主 Agent + 3 个 Sub-Agent 协作，替代手动编排的 12 节点 LangGraph 图。主 Agent 用 Pro 模型推理决策，Sub-Agent 用 Flash 模型执行专项任务
 - **Skills 行为策略** — 两个 Skills（nl2sql / sql-quality）作为 Agent 渐进式加载的行为策略，定义检索决策树、字段过滤原则、SQL 生成规范、错误诊断修复流程
 - **混合检索** — 字段/指标用 Qdrant 向量搜索（语义匹配），字段取值用 ES 全文检索（精确匹配），三路并行召回
-- **SQL 安全四层防线** — sanitize_sql 清洗不可见字符 → check_non_select 拦截非 SELECT → EXPLAIN 语法校验 → 人工审批确认
+- **SQL 安全四层防线** — sanitize_sql 清洗不可见字符 → check_non_select 拦截非 SELECT → EXPLAIN 语法校验 → 人在回路审批（HumanInTheLoopMiddleware 拦截 execute_sql_tool）
+- **人在回路审批** — 基于 deepagents `HumanInTheLoopMiddleware` 实现 Agent 级别中断，`agent.get_state()` 检测暂停态 → `asyncio.Event` 等待用户决策 → `Command(resume=...)` 恢复执行。支持 `disable_interrupt` 跳过审批、30s 前端超时 + 35s 后端超时自动取消、`beforeunload` + `sendBeacon` 标签页关闭自动兜底
+- **长期记忆** — deepagents MemoryMiddleware + MinIOBackend 持久化 `/memories/AGENTS.md`，跨 session 加载历史记忆，首次运行 MinIO 无文件时静默跳过
 - **默认 LIMITED 返回** — execute_sql 先 COUNT(*) 获取总数，再 LIMIT 20 返回首页数据，通过进程级缓存传递结果给 QueryService
 - **分页按需重查** — 每次分页重新 COUNT(*)，自动更新 row_count，应对底层数据变更
 - **图表纯规则引擎** — 列类型推断（NUMERIC/TIME/CATEGORY/TEXT）+ 图表判定规则，不用 LLM，结果确定
@@ -343,7 +382,6 @@ sub_agent_max_turns: 1  # Sub-Agent 工具调用轮数上限
 - **SSE 流式输出** — 整个查询过程实时推送进度，避免长时间等待
 - **对话限制在入口** — API 入口处检查消息数（10 组对话上限），超限直接 429，不消耗 Agent 资源
 - **不带 SQL 的历史** — 历史详情接口排除 sql/sql_hash 字段，防止泄露
-- **人在回路审批** — execute_sql 执行前通过 interrupt_on 机制暂停 Agent，弹窗确认后继续，支持 30s 超时自动取消、标签页关闭自动兜底
 
 ## 前端页面
 
@@ -378,15 +416,50 @@ sub_agent_max_turns: 1  # Sub-Agent 工具调用轮数上限
 
 ## 人在回路 (Human-in-the-Loop)
 
-### 审批流程
+> 2026-07-04 初始实现 → 同日切到 deepagents `HumanInTheLoopMiddleware` 方案。
+
+### 实现机制
+
+使用 **deepagents 内置的 HumanInTheLoopMiddleware** 实现 Agent 级别的中断与恢复：
+
+| 组件 | 角色 |
+|------|------|
+| `HumanInTheLoopMiddleware` | 自动拦截 `execute_sql_tool`，暂停 Agent 图执行 |
+| `agent.get_state(agent_config)` | 检测 LangGraph 是否产生 pending `Interrupt` |
+| `asyncio.Event` | 在中断点等待用户决策事件 |
+| `_pending_hitl` (模块级 dict) | 中断层 ↔ 路由层通信桥梁 |
+| `Command(resume={...})` | 携带用户决策恢复 Agent 执行 |
+
+### 中断配置
+
+```python
+# config.py — 默认对 execute_sql_tool 启用中断
+interrupt_on = {"execute_sql_tool": True}
+
+# 禁用中断（测试/调试用）
+agent = create_nl2sql_agent(interrupt_on={})
+```
+
+### 中断检测与恢复流程
 
 ```
-SQL 生成完成 → 弹窗显示 "SQL 已成功生成，是否执行"
+astream_events 流式执行
     │
-    ├── 点击"执行" → Agent 继续执行 SQL
-    ├── 点击"取消" → 保存 SQL + error，跳过执行
-    ├── 关闭弹窗   → 同取消
-    └── 30s 超时   → 自动取消，保存 SQL + error: "用户确认超时，已取消执行"
+    ├── 正常结束（无中断）→ 直接返回结果
+    │
+    └── agent.get_state() 检测到 Interrupt
+            │
+            ├── 提取 SQL → 发射 SSE approval_required 事件
+            │
+            ├── asyncio.Event.wait(35s) 等待用户决策
+            │       │
+            │       ├── 用户批准 → Command(resume={"decisions": [{"type": "approve"}]})
+            │       │              → Agent 恢复，继续执行 SQL
+            │       │
+            │       ├── 用户拒绝 → Command(resume={"decisions": [{"type": "reject", "message": "..."}]})
+            │       │              → Agent 恢复，跳过 SQL 执行
+            │       │
+            │       └── 35s 超时 → 自动拒绝，"用户确认超时，已取消执行"
 ```
 
 ### 异常断开兜底
@@ -399,6 +472,13 @@ SQL 生成完成 → 弹窗显示 "SQL 已成功生成，是否执行"
 | SQL 未生成即断开 | 只保存 error，sql_text 为空 | 异常断开，已取消执行 |
 
 > 前后端双重超时（前端 30s + 后端 35s）+ `sendBeacon` + `asyncio.shield` 多层保护，确保任何断开场景都能保存对话记录。
+
+### 已废弃方案
+
+最早的实现是将审批逻辑写在 `execute_sql_tool` 内部（工具内 `asyncio.Event` + progress_queue JSON 推送），后改为 deepagents 框架级别的 `HumanInTheLoopMiddleware` + `Command(resume=...)`，理由：
+- 框架级中断更标准，LangGraph 原生支持 state 快照与恢复
+- 工具内部方案耦合度高，难以复用
+- `get_state()` 提供统一的暂停态检测入口
 
 ## SQL 生成规范
 

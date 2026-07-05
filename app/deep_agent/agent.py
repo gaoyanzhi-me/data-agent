@@ -8,14 +8,14 @@
 - Sub-Agent：DeepSeek-V4-Flash（轻量任务：召回/生成）
 - 三路并行（extract_keywords + 2 个召回 Sub-Agent）+ 1 路 SQL 生成 Sub-Agent
 - search_values 作为主 Agent 直接工具（不通过 Sub-Agent），一次查询一次 ES 请求
-- 长期记忆已启用完整模式：MinIO 保存 + 加载，sources=["/memories/AGENTS.md"]
+- 长期记忆已启用完整模式：MinIO 按天分文件保存 + 加载（AGENTS-YYYY-MM-DD.md）
 - execute_sql 执行前通过 deepagents HumanInTheLoopMiddleware 中断，由 QueryService 检测并恢复
 """
 
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from deepagents import create_deep_agent
@@ -41,6 +41,7 @@ from app.deep_agent.tools import (
     search_values_tool,
     get_table_schema_tool,
     get_db_context_tool,
+    get_sql_by_task_id_tool,
     execute_sql_tool,
 )
 
@@ -51,20 +52,33 @@ from app.deep_agent.tools import (
 _minio_memory_backend: Optional[MinIOBackend] = None
 
 
+def _today_str() -> str:
+    """返回今日日期字符串（北京时间 UTC+8）。"""
+    return (datetime.now(timezone.utc) + timedelta(hours=8)).strftime("%Y-%m-%d")
+
+
+def _today_memory_path() -> str:
+    """返回今日记忆文件路径。"""
+    return f"/memories/AGENTS-{_today_str()}.md"
+
+
 def get_minio_memory_backend() -> Optional[MinIOBackend]:
     """获取 MinIO 记忆后端（模块级单例）。"""
     return _minio_memory_backend
 
 
-def append_memory_entry(user_query: str, sql: str, row_count: int) -> bool:
-    """将一次查询记录追加到 MinIO /memories/AGENTS.md。
+def append_memory_entry(user_query: str, task_id: str) -> bool:
+    """将一次查询记录追加到 MinIO 今日记忆文件。
+
+    按天分文件存储：每天一个 /memories/AGENTS-YYYY-MM-DD.md。
+    只保存 user_query → task_id 映射，不存完整 SQL。
+    LLM 通过 get_sql_by_task_id_tool 按需获取 SQL。
 
     在 query_router 保存完对话后调用，100% 可靠，不依赖 Agent 行为。
 
     Args:
         user_query: 用户原始问题
-        sql: 生成的 SQL（换行会被空格替代）
-        row_count: 查询返回的行数
+        task_id: 查询任务 ID（chat_message 表中的主键）
 
     Returns:
         True 如果写入成功
@@ -74,20 +88,19 @@ def append_memory_entry(user_query: str, sql: str, row_count: int) -> bool:
         logger.warning("MinIO 记忆后端未初始化，跳过记忆写入")
         return False
 
-    # 当前 UTC 时间 → 北京时间字符串
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    file_path = _today_memory_path()
 
-    # SQL 压缩为一行（换行 → 空格，防破坏 Markdown 表格）
-    sql_oneline = sql.replace("\n", " ").replace("|", "\\|") if sql else "(无)"
+    # 确保今日文件存在（首次写入时创建）
+    _ensure_memory_file(_minio_memory_backend, file_path)
 
     # 用户问题中如有 | 也转义
     query_safe = user_query.replace("|", "\\|")
 
     edit_result = _minio_memory_backend.edit(
-        file_path="/memories/AGENTS.md",
+        file_path=file_path,
         old_string="<!-- MEMORY_APPEND_POINT -->",
         new_string=(
-            f"| {now} | {query_safe} | {sql_oneline} | {row_count} 行 |\n"
+            f"| {query_safe} | {task_id} |\n"
             "<!-- MEMORY_APPEND_POINT -->"
         ),
     )
@@ -96,7 +109,7 @@ def append_memory_entry(user_query: str, sql: str, row_count: int) -> bool:
         logger.warning("写入记忆失败: {}", edit_result.error)
         return False
 
-    logger.info("记忆写入成功: {} → {} 行", user_query[:30], row_count)
+    logger.info("记忆写入成功: {} → {}", user_query[:30], task_id)
     return True
 
 
@@ -109,16 +122,27 @@ class Nl2sqlMemoryOverrideMiddleware(AgentMiddleware):
     """在 MemoryMiddleware 之后运行，将 <memory_guidelines> 中的
     'one-time task' 禁止规则替换为 NL2SQL 专用版本。
 
-    注入顺序：
-        MemoryMiddleware → 追加 <memory_guidelines>
-        → Nl2sqlMemoryOverrideMiddleware → 替换 one-time task 规则
+    使用 `wrap_model_call` 钩子（非 `modify_request`，因为 `modify_request`
+    不是 AgentMiddleware 的标准接口，框架不会自动调用）。
     """
 
-    def modify_request(self, request: ModelRequest) -> ModelRequest:
+    def _process(self, request: ModelRequest) -> ModelRequest:
         if request.system_message is None:
+            logger.info("Nl2sqlMemoryOverrideMiddleware: system_message 为空，跳过")
             return request
 
         text = request.system_message.text
+
+        # 确认 agent_memory 是否被 MemoryMiddleware 注入
+        has_agent_memory = "<agent_memory>" in text
+        has_l2_section = "历史查询复用" in text
+        mem_start = text.find("<agent_memory>")
+        mem_end = text.find("</agent_memory>")
+        mem_len = mem_end - mem_start if mem_start >= 0 and mem_end >= 0 else 0
+        logger.info(
+            "Nl2sqlMemoryOverrideMiddleware: has_agent_memory={}, has_L2_section={}, agent_memory_len={}, total_len={}",
+            has_agent_memory, has_l2_section, mem_len, len(text),
+        )
 
         # 要替换的原文（来自 deepagents MemoryMiddleware MEMORY_SYSTEM_PROMPT）
         old_line = (
@@ -130,7 +154,8 @@ class Nl2sqlMemoryOverrideMiddleware(AgentMiddleware):
             '(e.g., "What day is it?", "Hello", one-off lookups). '
             "**NL2SQL queries are NOT one-time tasks** — "
             "every query's SQL patterns, field choices, and JOIN logic "
-            "are valuable future context and MUST be saved to `/memories/AGENTS.md`."
+            "are valuable future context and MUST be saved to `/memories/AGENTS-YYYY-MM-DD.md` "
+            "(today's daily memory file)."
         )
 
         if old_line not in text:
@@ -139,6 +164,12 @@ class Nl2sqlMemoryOverrideMiddleware(AgentMiddleware):
         text = text.replace(old_line, new_line)
         new_msg = SystemMessage(content=text)
         return request.override(system_message=new_msg)
+
+    def wrap_model_call(self, request, handler):
+        return handler(self._process(request))
+
+    async def awrap_model_call(self, request, handler):
+        return await handler(self._process(request))
 
 
 class SqlGeneratorLimitMiddleware(AgentMiddleware):
@@ -188,12 +219,18 @@ class SqlGeneratorLimitMiddleware(AgentMiddleware):
         return await handler(request)
 
 
-def _ensure_memory_file(backend: "MinIOBackend") -> None:
-    """确保 /memories/AGENTS.md 文件在 MinIO 中已初始化。
+def _ensure_memory_file(backend: "MinIOBackend", file_path: str | None = None) -> None:
+    """确保今日记忆文件在 MinIO 中已初始化。
 
+    按天分文件：每天创建一个 /memories/AGENTS-YYYY-MM-DD.md。
     先检查文件是否存在，不存在才创建，存在则跳过。
+
+    Args:
+        backend: MinIOBackend 实例
+        file_path: 文件路径，为 None 时使用今日文件
     """
-    file_path = "/memories/AGENTS.md"
+    if file_path is None:
+        file_path = _today_memory_path()
 
     # 检查文件是否已存在
     read_result = backend.read(file_path, limit=1)
@@ -202,12 +239,15 @@ def _ensure_memory_file(backend: "MinIOBackend") -> None:
         return
 
     # 文件不存在，创建
+    today = _today_str()
     try:
         result = backend.write(
             file_path,
-            "# NL2SQL 查询记忆\n\n"
-            "> 此文件自动记录每次 NL2SQL 查询，供后续查询参考。\n"
-            "> 每次追加时替换下方 sentinel 标记即可，格式：`| 时间 | 问题 | SQL | 行数 |`\n\n"
+            f"# NL2SQL 查询记忆 — {today}\n\n"
+            "> 此文件记录当天 NL2SQL 查询的问题和 task_id 映射。\n"
+            "> 所有 AGENTS-*.md 文件都会被自动加载为长期记忆。\n"
+            "> LLM 通过 `get_sql_by_task_id` 工具按需获取完整 SQL。\n"
+            "> 追加时替换下方 sentinel 标记，格式：`| 问题 | task_id |`\n\n"
             "<!-- MEMORY_APPEND_POINT -->\n",
         )
         if result.error:
@@ -218,11 +258,33 @@ def _ensure_memory_file(backend: "MinIOBackend") -> None:
         logger.warning("创建 MinIO 记忆文件异常: {}", e)
 
 
+def _get_memory_sources() -> list[str]:
+    """列出 MinIO /memories/ 下所有 AGENTS-*.md 文件。
+
+    返回按路径排序的完整文件路径列表，用作 deepagents 的 memory_sources。
+    如果 MinIO 后端未初始化或列举失败，返回空列表。
+    """
+    if _minio_memory_backend is None:
+        return []
+    try:
+        infos = _minio_memory_backend.ls_info("/memories/")
+        sources = [
+            info["path"] for info in infos
+            if not info.get("is_dir") and "AGENTS-" in info["path"] and info["path"].endswith(".md")
+        ]
+        sources.sort()
+        logger.debug("记忆文件列表 ({} 个): {}", len(sources), sources)
+        return sources
+    except Exception as e:
+        logger.warning("获取记忆文件列表失败: {}", e)
+        return []
+
+
 def _create_minio_memory_backend():
     """【已启用】创建基于 MinIO 的复合后端（CompositeBackend）。
 
     路由规则：
-    - /memories/ → MinIOBackend（长期记忆文件持久化到 MinIO）
+    - /memories/ → MinIOBackend（长期记忆文件持久化到 MinIO，按天分文件）
     - 其他路径   → StateBackend（临时文件，会话内有效）
 
     同时将 MinIOBackend 实例赋值给模块级 _minio_memory_backend 单例，
@@ -243,7 +305,7 @@ def _create_minio_memory_backend():
         secure=False,  # 内网 MinIO 不使用 HTTPS
     )
 
-    # 确保 /memories/AGENTS.md 文件存在（首次初始化时创建空文件，后续 Agent 可用 edit_file 追加）
+    # 确保今日记忆文件存在（首次初始化时创建空文件，后续 Agent 可用 edit_file 追加）
     _ensure_memory_file(_minio_memory_backend)
 
     def _factory(rt):
@@ -296,6 +358,7 @@ def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None, interrupt_on: 
         search_values_tool,  # ES 全文检索字段取值（主 Agent 直接调用，一次查询一次 ES 请求）
         get_table_schema_tool,  # 表结构查询 Tool
         get_db_context_tool,  # 数据库环境 Tool
+        get_sql_by_task_id_tool,  # task_id → SQL 查询 Tool（L2 缓存用）
         execute_sql_tool,  # SQL 执行 Tool（内部含 EXPLAIN 校验 + SELECT-only + 人工审批）
     ]
 
@@ -329,26 +392,24 @@ def create_nl2sql_agent(config: Optional[DeepAgentConfig] = None, interrupt_on: 
     checkpointer = MemorySaver()
 
     # ═══════════════════════════════════════════════════════════════════
-    # MinIO 长期记忆 — 已启用（完整模式：保存 + 加载）
+    # MinIO 长期记忆 — 已启用（完整模式：保存 + 加载，按天分文件）
     #
     # 当前模式: full
     #   backend → CompositeBackend（/memories/ → MinIO，其他 → StateBackend）
-    #   memory  → memory_sources（MemoryMiddleware 管理 AGENTS.md 读写）
+    #   memory  → 动态列出 MinIO 中所有 AGENTS-*.md 文件
     #
     # 工作流:
-    #   首次运行 → MinIO 无文件 → before_agent 静默跳过 → 注入保存指南
-    #   后续运行 → MinIO 有文件 → before_agent 加载成功 → 上下文继承
+    #   首次运行 → 创建今日 AGENTS-YYYY-MM-DD.md → before_agent 加载全量文件
+    #   后续运行 → MinIO 已有文件 → before_agent 加载成功 → 上下文继承
     #
     # 禁用方式: 修改 config.enable_memory = False
     # ═══════════════════════════════════════════════════════════════════
     if config.enable_memory and config.memory_store_type == "minio":
         backend = _create_minio_memory_backend()
-        # 始终传递 memory_sources，让 MemoryMiddleware 管理 AGENTS.md 文件
-        # 首次运行：MinIO 中无文件 → before_agent 加载静默跳过 → 注入指南 → Agent 知道保存路径
-        # 后续运行：MinIO 中有文件 → before_agent 加载成功 → 上下文继承
-        memory = config.memory_sources
-        logger.info("MinIO 长期记忆已启用 — bucket={}, load={}, sources={}",
-                    _app_config.minio.bucket_name, config.memory_load_enabled, memory)
+        # 动态列出 MinIO 中所有 AGENTS-*.md 文件作为 memory_sources
+        memory = _get_memory_sources()
+        logger.info("MinIO 长期记忆已启用 — bucket={}, files={}, sources={}",
+                    _app_config.minio.bucket_name, len(memory), memory)
     else:
         backend = None
         memory = None

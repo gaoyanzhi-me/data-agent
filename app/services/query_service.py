@@ -150,6 +150,8 @@ class QueryService:
         self._was_cancelled: bool = False
         # sql-generator 调用次数计数器（首次生成 + 优化重试，最多 2 次）
         self._sql_generator_call_count: int = 0
+        # L2 参考缓存追踪：是否在本次查询中使用了历史查询参考
+        self._used_l2_reference: bool = False
 
     async def query(
         self,
@@ -189,6 +191,7 @@ class QueryService:
         self._reject_reason = ""
         self._was_cancelled = False
         self._sql_generator_call_count = 0
+        self._used_l2_reference = False
         # 清空表结构缓存，保证每次查询都会重新拉取一次，本次查询内重复调用则命中缓存
         clear_table_schema_cache()
 
@@ -407,6 +410,11 @@ class QueryService:
         """本次查询中客户端是否异常断开（SSE 连接中止）。"""
         return self._was_cancelled
 
+    @property
+    def used_l2_reference(self) -> bool:
+        """本次查询中是否使用了 L2 历史查询参考（命中后跳过 MinIO 写入）。"""
+        return self._used_l2_reference
+
     # -------- 事件映射 --------
 
     def _map_event(self, event: dict) -> Optional[str]:
@@ -454,14 +462,11 @@ class QueryService:
                         logger.info("--- {} --- 开始 ---", display_name)
                         self._tool_start_times[(tool_name, run_id)] = time.time()
                         return _sse_data({"stage": display_name})
-                    # 首次调用带复用标记 → L2 缓存命中
-                    if any(tag in task_desc for tag in (
-                        "[查询到相似历史模板，直接复用]",
-                        "[复用历史模板：直接替换WHERE值]",
-                        "[复用历史模板，调整指标/维度]",
-                    )):
-                        logger.info("L2 缓存命中: 复用历史查询模板")
-                        display_name = "基于历史查询快速生成 SQL"
+                    # 首次调用带参考标记 → L2 缓存命中
+                    if "【历史参考】" in task_desc:
+                        self._used_l2_reference = True
+                        logger.info("L2 参考命中: 匹配到历史查询参考示例")
+                        display_name = "基于历史案例辅助生成 SQL"
                         self._tool_start_times[(tool_name, run_id)] = time.time()
                         return _sse_data({"stage": display_name})
                 stage_desc = STAGE_MAP.get(subagent_type, subagent_type)
