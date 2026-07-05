@@ -59,3 +59,11 @@ llm:
   fast_model_name: ${oc.env:LLM_FAST_MODEL,deepseek-v4-flash}
   api_key: ${oc.env:LLM_API_KEY}
   temperature: 0.0
+
+# minio的配置
+minio:
+  endpoint: ${oc.env:MINIO_ENDPOINT,192.168.10.110:9000}
+  access_key: ${oc.env:MINIO_ACCESS_KEY}
+  secret_key: ${oc.env:MINIO_SECRET_KEY}
+  bucket_name: ${oc.env:MINIO_BUCKET_NAME,data-agent}
+  memories_dir: ${oc.env:MINIO_MEMORIES_DIR,memories/}

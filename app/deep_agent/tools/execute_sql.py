@@ -13,7 +13,10 @@
 - 写入进程级缓存 _result_cache，供 QueryService 跨函数读取
 - 返回简短状态字符串给 LLM
 
-注意：此工具执行前需要用户审批（interrupt_on 配置）。
+Phase 5 人在回路：
+- 由 deepagents HumanInTheLoopMiddleware + interrupt_on 实现
+- execute_sql 被调用前自动中断，QueryService 通过 agent.get_state() 检测
+- 前端弹窗确认后，QueryService 以 Command(resume=...) 恢复执行
 """
 
 from __future__ import annotations
@@ -85,8 +88,6 @@ def _extract_sql(text: str) -> str:
     - ``` ... ```  markdown 代码块（无语言标注）
     - 裸 SQL 语句
     """
-    # 打印传入的sql语句信息
-    logger.info(f"传入的sql语句信息: {text}")
     text = text.strip()
     # 尝试匹配 ```sql ... ``` 代码块
     m = re.search(r'```sql\s*\n?(.*?)\n?\s*```', text, re.DOTALL | re.IGNORECASE)
@@ -204,14 +205,14 @@ async def execute_sql_tool(sql: str) -> str:
         except Exception as e:
             return f"❌ COUNT(*) 执行失败：{str(e)}"
 
-        # 3. 执行 SQL + LIMIT 20（首页数据）
+        # 4. 执行 SQL + LIMIT 20（首页数据）
         try:
             page_sql = f"SELECT * FROM ({sql_to_execute}) AS _p LIMIT 20"
             first_page = await repo.execute_sql(page_sql)
         except Exception as e:
             return f"❌ SQL 执行失败：{str(e)}"
 
-    # 4. 写入进程级缓存（供 QueryService._map_event 读取）
+    # 5. 写入进程级缓存（供 QueryService._map_event 读取）
     # ⚠️ 必须做 JSON 类型归一化：MySQL DECIMAL 列返回 Decimal 类型，
     #   直接 json.dumps 会抛 TypeError，导致前端 SSE 推送失败并卡住。
     request_id = get_request_id()
@@ -221,7 +222,7 @@ async def execute_sql_tool(sql: str) -> str:
         "sql": sql_to_execute,  # 保存给 QueryService 写 chat_message 用
     }
 
-    # 5. 返回状态字符串给 LLM
+    # 4. 返回状态字符串给 LLM
     return f"✅ 查询成功，返回 {total} 行"
 
 

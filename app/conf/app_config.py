@@ -92,6 +92,15 @@ class LLMConfig:
 
 
 @dataclass
+class MinIOConfig:
+    endpoint: str
+    access_key: str
+    secret_key: str
+    bucket_name: str
+    memories_dir: str
+
+
+@dataclass
 class AppConfig:
     logging: LoggingConfig
     db_meta: DBConfig
@@ -100,6 +109,7 @@ class AppConfig:
     embedding: EmbeddingConfig
     es: ESConfig
     llm: LLMConfig
+    minio: MinIOConfig
 
 
 _config_file = Path(__file__).parents[2] / 'conf' / 'app_config.yaml'

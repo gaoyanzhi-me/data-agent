@@ -205,3 +205,21 @@ export interface QuerySSEResult {
     has_next: boolean
   }
 }
+
+// ============================================================
+// 人在回路审批
+// ============================================================
+
+/** SSE approval_required 事件载荷 */
+export interface ApprovalRequired {
+  approval_id: string
+  sql: string
+  message: string
+}
+
+/** 审批请求体（POST /api/talk/query/approve） */
+export interface ApprovalRequest {
+  approval_id: string
+  approved: boolean
+  reason?: string
+}

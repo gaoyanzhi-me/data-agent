@@ -3,10 +3,11 @@
 将 Deep Agent 的创建、调用和 SSE 流式输出封装在服务层，
 与 API 路由解耦。遵循设计文档 `deepagents_transformation.md` §8.5 的格式约定。
 
-SSE 输出格式（4 种事件）：
+SSE 输出格式（5 种事件）：
 - data: {"stage": "检索字段信息"}                      — 节点/任务开始
 - data: {"stage": "检索字段信息 ✓，耗时 1.2s"}         — 节点完成（含耗时）
 - data: {"stage": "任务完成：检索相关字段，耗时 2.1s"}  — Sub-Agent 任务完成
+- data: {"approval_required": {"approval_id":..., "sql":..., "message":...}}  — 人在回路审批
 - data: {"result": {"session_id":"...","task_id":"...","result_json":[...],"page_info":{...}}}  — 统一结果（Phase 3）
 """
 
@@ -18,9 +19,11 @@ import time
 import uuid
 from typing import AsyncGenerator, Dict, Optional
 
+from langgraph.types import Command
+
 from app.core.context import set_progress_queue, get_request_id
 from app.core.log import logger
-from app.deep_agent.agent import create_nl2sql_agent
+from app.deep_agent.agent import create_nl2sql_agent, set_l2_user_query
 from app.deep_agent.config import DeepAgentConfig
 from app.deep_agent.tools.execute_sql import get_result_cache
 from app.deep_agent.tools.get_table_schema import clear_table_schema_cache
@@ -84,6 +87,33 @@ _INTERNAL_CHAIN_NAMES = frozenset({
     "HumanInTheLoopMiddleware.after_model",
 })
 
+# ============================================================
+# 人在回路审批 — query_service ↔ query_router 通信桥梁
+# ============================================================
+
+_pending_hitl: dict[str, dict] = {}
+
+
+def set_hitl_decision(approval_id: str, approved: bool, reason: str = "") -> bool:
+    """设置人在回路审批决策（由 /query/approve 端点调用）。
+
+    参数：
+        approval_id: 审批请求唯一标识
+        approved: True=批准执行, False=拒绝
+        reason: 拒绝原因（approved=False 时填写）
+
+    返回：
+        True 表示成功找到并设置了决策，False 表示 approval_id 无效
+    """
+    entry = _pending_hitl.get(approval_id)
+    if entry is None:
+        return False
+    entry["approved"] = approved
+    entry["reason"] = reason
+    entry["event"].set()
+    logger.info(f"[HITL] 审批决策已设置: approval_id={approval_id}, approved={approved}")
+    return True
+
 
 class QueryService:
     """NL2SQL 查询服务。
@@ -113,6 +143,15 @@ class QueryService:
         # Phase 3: execute_sql 执行后保存的 SQL 和行数（供 Phase 4 写入 chat_message）
         self._executed_sql: str = ""
         self._executed_row_count: int = 0
+        # Phase 5: 用户在回路中拒绝执行时保存的 SQL（供 Phase 4 写入 chat_message）
+        self._rejected_sql: str = ""
+        self._was_rejected: bool = False
+        self._reject_reason: str = ""
+        self._was_cancelled: bool = False
+        # sql-generator 调用次数计数器（首次生成 + 优化重试，最多 2 次）
+        self._sql_generator_call_count: int = 0
+        # L2 参考缓存追踪：是否在本次查询中使用了历史查询参考
+        self._used_l2_reference: bool = False
 
     async def query(
         self,
@@ -136,8 +175,6 @@ class QueryService:
                 data: {"result": {"session_id":"...","task_id":"...","result_json":[...],"page_info":{...}}}\n\n
                 data: {"error": "错误信息"}\n\n
         """
-        interrupt_on = {} if disable_interrupt else None
-
         # Phase 3: 生成 session_id 和 task_id
         self._session_id = session_id or f"sess_{uuid.uuid4().hex[:12]}"
         self._task_id = f"task_{uuid.uuid4().hex[:12]}"
@@ -149,10 +186,20 @@ class QueryService:
         self._sql_executed = False
         self._executed_sql = ""
         self._executed_row_count = 0
+        self._rejected_sql = ""
+        self._was_rejected = False
+        self._reject_reason = ""
+        self._was_cancelled = False
+        self._sql_generator_call_count = 0
+        self._used_l2_reference = False
         # 清空表结构缓存，保证每次查询都会重新拉取一次，本次查询内重复调用则命中缓存
         clear_table_schema_cache()
 
+        # 设置 L2 用户查询（供中间件使用）
+        set_l2_user_query(user_query)
+
         try:
+            interrupt_on = {} if disable_interrupt else None
             agent = create_nl2sql_agent(
                 config=self._config,
                 interrupt_on=interrupt_on,
@@ -169,32 +216,117 @@ class QueryService:
         # 统一输出队列（agent 事件 + 工具进度消息 合并）
         output: asyncio.Queue = asyncio.Queue()
 
+        # LangGraph thread_id — 用于中断检测和恢复
+        thread_id = f"thread_{uuid.uuid4().hex[:12]}"
+        agent_config = {
+            "configurable": {"thread_id": thread_id},
+            "recursion_limit": self._config.recursion_limit,
+        }
+
+        # 初始输入（首次运行）或 Command（恢复运行）
+        input_data = {"messages": [{"role": "user", "content": user_query}]}
+
         async def produce_agent_events():
-            """运行 Agent，将 _map_event 输出推入统一队列。"""
+            """运行 Agent，支持中断检测和人在回路恢复。
+
+            使用 astream_events 流式输出事件。每次 astream_events 结束后，
+            通过 agent.get_state() 检测是否存在 pending 中断：
+            - 无中断 → 正常结束
+            - 有中断（HumanInTheLoopMiddleware）→ 发射 approval_required，
+              等待用户决策，以 Command(resume=...) 恢复执行
+            """
+            nonlocal input_data
             try:
-                async for event in agent.astream_events(
-                    input={"messages": [{"role": "user", "content": user_query}]},
-                    config={"recursion_limit": self._config.recursion_limit},
-                    version="v2",
-                ):
-                    try:
-                        sse_line = self._map_event(event)
-                    except Exception as map_err:
-                        # 关键：单条事件映射失败时不能让整个 producer 崩掉，
-                        #   否则前端会一直收不到结束事件而卡在加载态。
-                        logger.exception("Single event mapping failed: {}", map_err)
-                        await output.put(_sse_data({
-                            "error": f"事件处理失败: {map_err}"
-                        }))
-                        continue
-                    if sse_line:
-                        await output.put(sse_line)
-                    if self._sql_executed:
+                while True:
+                    # 运行 Agent（首次调用传 messages，恢复调用传 Command）
+                    stream_input = input_data if isinstance(input_data, dict) else input_data
+                    async for event in agent.astream_events(
+                        stream_input,
+                        config=agent_config,
+                        version="v2",
+                    ):
+                        try:
+                            sse_line = self._map_event(event)
+                        except Exception as map_err:
+                            logger.exception("Single event mapping failed: {}", map_err)
+                            await output.put(_sse_data({
+                                "error": f"事件处理失败: {map_err}"
+                            }))
+                            continue
+                        if sse_line:
+                            await output.put(sse_line)
+                        if self._sql_executed:
+                            break  # SQL 已执行完成，不需要继续听 LLM 回复
+
+                    # astream_events 结束 → 检查是否是中断
+                    state = agent.get_state(agent_config)
+                    if not (state.tasks and state.tasks[0].interrupts):
+                        break  # 正常结束，无中断
+
+                    # 提取 HITL 请求数据
+                    interrupts = state.tasks[0].interrupts
+                    hitl_request = interrupts[0].value
+                    if not isinstance(hitl_request, dict):
                         break
+                    action_requests = hitl_request.get("action_requests", [])
+                    if not action_requests:
+                        break
+
+                    # 提取待执行的 SQL
+                    sql = action_requests[0].get("args", {}).get("sql", "")
+                    approval_id = f"hitl_{uuid.uuid4().hex[:8]}"
+
+                    # 创建审批等待事件
+                    event_obj = asyncio.Event()
+                    _pending_hitl[approval_id] = {
+                        "event": event_obj,
+                        "approved": False,
+                        "reason": "",
+                    }
+
+                    # 发射 approval_required SSE 事件
+                    logger.info(
+                        "[HITL] 中断触发: approval_id={}, sql={}",
+                        approval_id, _truncate(sql, 200),
+                    )
+                    await output.put(_sse_data({
+                        "approval_required": {
+                            "approval_id": approval_id,
+                            "sql": sql,
+                            "message": "即将执行以下 SQL 查询，请确认是否继续",
+                        }
+                    }))
+
+                    # 等待用户决策（35s 超时，比前端 30s 多 5s 缓冲）
+                    try:
+                        await asyncio.wait_for(event_obj.wait(), timeout=35)
+                    except asyncio.TimeoutError:
+                        logger.warning("[HITL] 审批超时: approval_id={}", approval_id)
+                        _pending_hitl.pop(approval_id, None)
+                    decision = _pending_hitl.pop(approval_id, {"approved": False, "reason": "异常断开，已取消执行"})
+
+                    if decision.get("approved"):
+                        logger.info("[HITL] 用户批准: approval_id={}", approval_id)
+                        resume_value = {"decisions": [{"type": "approve"}]}
+                    else:
+                        reason = decision.get("reason", "用户拒绝")
+                        logger.info("[HITL] 用户拒绝: approval_id={}, reason={}", approval_id, reason)
+                        resume_value = {
+                            "decisions": [{"type": "reject", "message": reason}]
+                        }
+                        # 保存被拒绝的 SQL 和原因，供 chat_message 持久化（query_router 读取）
+                        self._rejected_sql = sql
+                        self._was_rejected = True
+                        self._reject_reason = reason
+
+                    # 设置恢复输入 — 下次循环用 Command 恢复
+                    input_data = Command(resume=resume_value)
+                    # 重置 sql_executed 标志，因为恢复后可能再次触发
+                    self._sql_executed = False
+
             except asyncio.CancelledError:
                 logger.warning("Agent event producer cancelled")
             except Exception as e:
-                # 兜底：让前端收到错误事件而不是无限等待
                 logger.exception("Agent event producer failed")
                 try:
                     await output.put(_sse_data({"error": f"Agent 执行失败: {e}"}))
@@ -226,8 +358,10 @@ class QueryService:
                     break
                 yield item
         except asyncio.CancelledError:
-            logger.warning("Query cancelled by client")
-            yield _sse_data({"error": "查询已取消"})
+            logger.warning("Query cancelled by client (SSE connection closed)")
+            self._was_cancelled = True
+            # 不 yield：客户端已断开，yield 会再次触发 CancelledError
+            # 直接进入 finally 等待后台任务完成，保证 rejected_sql/was_rejected 被正确设置
         except Exception as e:
             logger.exception("Query execution failed")
             yield _sse_data({"error": f"查询执行失败: {e}"})
@@ -259,6 +393,31 @@ class QueryService:
         """获取 execute_sql 执行结果的总行数（供 Phase 4 对话保存使用）。"""
         return self._executed_row_count
 
+    @property
+    def rejected_sql(self) -> str:
+        """获取被用户拒绝的 SQL 语句（供 Phase 4 对话保存使用）。"""
+        return self._rejected_sql
+
+    @property
+    def was_rejected(self) -> bool:
+        """本次查询中用户是否拒绝了 SQL 执行。"""
+        return self._was_rejected
+
+    @property
+    def reject_reason(self) -> str:
+        """用户拒绝的原因（如：用户取消、用户确认超时，已取消执行）。"""
+        return self._reject_reason
+
+    @property
+    def was_cancelled(self) -> bool:
+        """本次查询中客户端是否异常断开（SSE 连接中止）。"""
+        return self._was_cancelled
+
+    @property
+    def used_l2_reference(self) -> bool:
+        """本次查询中是否使用了 L2 历史查询参考（命中后跳过 MinIO 写入）。"""
+        return self._used_l2_reference
+
     # -------- 事件映射 --------
 
     def _map_event(self, event: dict) -> Optional[str]:
@@ -278,6 +437,14 @@ class QueryService:
         run_id = event.get("run_id", "")
         data = event.get("data", {})
 
+        # ---- LLM 开始思考（空窗期提示）----
+        if event_type == "on_chat_model_start":
+            # 主 Agent 正在决策——当前没有活跃的工具调用（_tool_start_times 为空）
+            # 且 SQL 尚未执行，说明用户在等 Agent 分析结果。推送提示避免前端空白。
+            if not self._sql_executed and not self._tool_start_times:
+                return _sse_data({"stage": "AI 正在分析中，请稍候..."})
+            return None
+
         # ---- Tool 开始 ----
         if event_type == "on_tool_start":
             # 过滤 deepagents 内部工具（ls/glob/grep 等），不向前端推送
@@ -287,6 +454,24 @@ class QueryService:
             if tool_name == "task":
                 subagent_type = _extract_subagent_type(data)
                 self._task_subagent_types[run_id] = subagent_type
+                # sql-generator 特殊处理：L2 缓存 + 优化重试
+                if subagent_type == "sql-generator":
+                    self._sql_generator_call_count += 1
+                    task_input = data.get("input", {})
+                    task_desc = (task_input.get("description") or task_input.get("task", "")) if isinstance(task_input, dict) else ""
+                    # 第二次调用 → 优化重试
+                    if self._sql_generator_call_count == 2:
+                        display_name = "正在优化 SQL 查询语句..."
+                        logger.info("--- {} --- 开始 ---", display_name)
+                        self._tool_start_times[(tool_name, run_id)] = time.time()
+                        return _sse_data({"stage": display_name})
+                    # 首次调用带参考标记 → L2 缓存命中（LLM 或中间件注入）
+                    if "【历史参考】" in task_desc or "【历史参考 -" in task_desc:
+                        self._used_l2_reference = True
+                        logger.info("L2 参考命中: 匹配到历史查询参考示例")
+                        display_name = "基于历史案例辅助生成 SQL"
+                        self._tool_start_times[(tool_name, run_id)] = time.time()
+                        return _sse_data({"stage": display_name})
                 stage_desc = STAGE_MAP.get(subagent_type, subagent_type)
                 display_name = f"执行任务：{stage_desc}"
                 # task 工具每次调用都是不同的 Sub-Agent，每次都打印"开始"
@@ -315,7 +500,12 @@ class QueryService:
             if tool_name == "task":
                 subagent_type = self._task_subagent_types.pop(run_id, "task")
                 stage_desc = STAGE_MAP.get(subagent_type, subagent_type)
-                display_name = f"任务完成：{stage_desc}，耗时 {elapsed}"
+                # sql-generator 第二次调用（优化重试）→ 用优化完成文案
+                if subagent_type == "sql-generator" and self._sql_generator_call_count == 2:
+                    display_name = f"SQL 优化完成 ✓，耗时 {elapsed}"
+                else:
+                    # 避免在 HITL 流程中让用户误以为"整体任务已完成"
+                    display_name = f"{stage_desc} ✓，耗时 {elapsed}"
                 logger.info("--- {} ---", display_name)
             else:
                 stage_desc = STAGE_MAP.get(tool_name, tool_name)
@@ -443,4 +633,4 @@ def get_query_service(config: Optional[DeepAgentConfig] = None) -> QueryService:
     return _query_service
 
 
-__all__ = ["QueryService", "get_query_service"]
+__all__ = ["QueryService", "get_query_service", "set_hitl_decision"]

@@ -16,7 +16,9 @@ Phase 5 改造：
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import json
 import math
 import uuid
 
@@ -51,7 +53,13 @@ class ApprovalAction(BaseModel):
 
     前端收到 approval_required SSE 事件后，
     弹窗让用户确认/拒绝，然后调用此接口提交决策。
+
+    字段：
+        approval_id: 审批请求唯一标识（来自 SSE approval_required.approval_id）
+        approved: 是否批准执行：true=批准，false=拒绝
+        reason: 拒绝原因（approved=false 时填写）
     """
+    approval_id: str = Field(..., description="审批请求唯一标识")
     approved: bool = Field(..., description="是否批准执行：true=批准，false=拒绝")
     reason: str = Field(default="", description="拒绝原因（approved=false 时填写）")
 
@@ -79,7 +87,7 @@ async def query(body: QuerySchema):
                 chat_repo = ChatMysqlRepository(meta_session)
                 await chat_repo.save_empty_session(user_session_id, body.query)
 
-    # Phase 4: 入口处检查对话数量限制
+    # 入口处检查对话数量限制
     if user_session_id:
         async with mysql_client_manager_meta.session_factory() as meta_session:
             chat_repo = ChatMysqlRepository(meta_session)
@@ -91,26 +99,88 @@ async def query(body: QuerySchema):
             )
 
     async def generate():
-        """SSE 生成器：流式输出 Agent 事件 + 流结束后保存对话。"""
+        """SSE 生成器：缓存命中直接执行 / 未命中走 Agent + 流结束后保存对话。"""
         query_service = get_query_service()
         executed_sql = ""
         row_count = 0
+        actual_session_id = user_session_id
+        error_msg = None
+        task_id = None
 
-        # 流式输出 Agent 事件
-        async for sse_line in query_service.query(
-                body.query,
-                session_id=user_session_id,
-        ):
-            yield sse_line
+        # ── L1: 精确查询缓存（查 MySQL chat_message 表）────────
+        async with mysql_client_manager_meta.session_factory() as meta_session:
+            from app.repositories.mysql.chat_mysql_repository import ChatMysqlRepository
+            chat_repo = ChatMysqlRepository(meta_session)
+            cached_sql = await chat_repo.get_cached_sql(body.query)
 
-        # 流结束后：读取执行信息
-        task_id = query_service.task_id
-        executed_sql = query_service.executed_sql
-        row_count = query_service.executed_row_count
-        actual_session_id = query_service.session_id
+        if cached_sql is not None:
+            task_id = f"task_{uuid.uuid4().hex[:12]}"
+            try:
+                if mysql_client_manager_dw.session_factory is None:
+                    mysql_client_manager_dw.init()
+                async with mysql_client_manager_dw.session_factory() as dw_session:
+                    dw_repo = DwMySQLRepository(dw_session)
+                    # EXPLAIN 校验：表结构可能已变更，历史 SQL 可能不兼容
+                    await dw_repo.validate_sql(cached_sql)
+                    # 分页模式：LIMIT 20 + 总行数（与 execute_sql_tool 保持一致）
+                    limited_sql = f"SELECT * FROM ({cached_sql}) AS _lt LIMIT 20"
+                    data = await dw_repo.execute_sql(limited_sql)
+                    count_sql = f"SELECT COUNT(*) AS total FROM ({cached_sql}) AS _cnt"
+                    total = (await dw_repo.execute_sql(count_sql))[0]["total"]
 
-        # 保存对话到 meta 库（使用单一数据库事务）
-        if task_id:
+                executed_sql = cached_sql
+                row_count = total
+
+                from app.deep_agent.tools.execute_sql import _normalize_rows
+                data = _normalize_rows(data)
+
+                yield (f"data: {json.dumps({'stage': f'命中缓存，直接执行 \u2713，返回 {total} 行'})}\n\n")
+                yield ("data: " + json.dumps({
+                    "result": {
+                        "session_id": actual_session_id,
+                        "task_id": task_id,
+                        "result_json": data,
+                        "page_info": {
+                            "total": total,
+                            "page": 1,
+                            "page_size": 20,
+                            "has_more": total > 20,
+                        },
+                    }
+                }) + "\n\n")
+            except Exception:
+                logger.warning("缓存 SQL 校验/执行失败，回退到 Agent 流程")
+                cached_sql = None  # 标记回退
+                executed_sql = ""
+                row_count = 0
+
+        if cached_sql is None:
+            # ── 缓存未命中：走 Agent 流程 ──────────────────────────
+            try:
+                async for sse_line in query_service.query(
+                        body.query,
+                        session_id=user_session_id,
+                ):
+                    yield sse_line
+            finally:
+                task_id = query_service.task_id
+                executed_sql = query_service.executed_sql
+                row_count = query_service.executed_row_count
+                actual_session_id = query_service.session_id
+                if query_service.was_rejected:
+                    executed_sql = query_service.rejected_sql
+                    row_count = 0
+                    error_msg = query_service.reject_reason or "用户拒绝执行，sql已保存"
+                elif query_service.was_cancelled:
+                    error_msg = "异常断开，已取消执行"
+
+        # ── 保存对话 + 长期记忆（缓存命中 / Agent 流程共用）─────────
+        if not executed_sql and not error_msg:
+            error_msg = "SQL 未生成"
+
+        async def _save_conversation():
+            if not task_id:
+                return
             sql_hash = (
                 hashlib.sha256(executed_sql.encode()).hexdigest()
                 if executed_sql else None
@@ -124,9 +194,35 @@ async def query(body: QuerySchema):
                         user_query=body.query,
                         sql_text=executed_sql if executed_sql else None,
                         sql_hash=sql_hash,
-                        error=None if executed_sql else "SQL 未生成",
+                        error=error_msg,
                         row_count=row_count if executed_sql else None,
                     )
+
+        try:
+            await asyncio.shield(_save_conversation())
+            # 写入 MinIO 长期记忆（条件写入）
+            # - L1 缓存命中（cached_sql 非空）→ 跳过（Section 3.5）
+            # - L2 历史参考命中 → 跳过（Section 4.3）
+            # - 全新查询（无 L1/L2）→ 写入
+            should_write_memory = (
+                    task_id
+                    and executed_sql
+                    and not error_msg
+                    and cached_sql is None  # 跳过 L1 缓存命中
+                    and not query_service.used_l2_reference  # 跳过 L2 参考命中
+            )
+            if should_write_memory:
+                from app.deep_agent.agent import append_memory_entry
+                append_memory_entry(
+                    user_query=body.query,
+                    task_id=task_id,
+                )
+            elif query_service.used_l2_reference:
+                logger.info("L2 参考命中，跳过 MinIO 记忆写入")
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning("save_conversation failed: {}", e)
 
     return StreamingResponse(
         generate(),
@@ -194,6 +290,13 @@ async def get_page(
 
     if not msg or not msg.sql_text:
         return Result(code=500, status="error", message="task_id 不存在或 SQL 为空", data=None).model_dump()
+
+    # 1.1 如果该任务保存时携带 error（如"用户拒绝执行"），禁止翻页查询
+    if msg.error and msg.error.strip():
+        return Result(
+            code=500, status="error",
+            message=msg.error, data=None,
+        ).model_dump()
 
     # 2. 校验 sql_hash 防篡改
     sql = msg.sql_text
@@ -275,20 +378,34 @@ async def approve_execution(action: ApprovalAction):
     审批拒绝 → Agent 跳过 execute_sql，返回取消信息
 
     请求体：
-        {"approved": true}                   — 批准执行
-        {"approved": false, "reason": "..."} — 拒绝执行
+        {"approval_id": "approve_a1b2c3d4", "approved": true}               — 批准执行
+        {"approval_id": "approve_a1b2c3d4", "approved": false, "reason": "..."} — 拒绝执行
     """
+    from app.services.query_service import set_hitl_decision
+
+    success = set_hitl_decision(
+        approval_id=action.approval_id,
+        approved=action.approved,
+        reason=action.reason,
+    )
+
+    if not success:
+        raise HTTPException(
+            status_code=404,
+            detail=f"审批请求 {action.approval_id} 不存在或已过期",
+        )
+
     if action.approved:
         return Result(
             code=200,
             status="success",
             message="SQL 执行已批准，正在继续...",
-            data={"action": "approved"},
+            data={"action": "approved", "approval_id": action.approval_id},
         ).model_dump()
     else:
         return Result(
             code=200,
             status="success",
             message=f"SQL 执行已取消: {action.reason or '用户拒绝'}",
-            data={"action": "rejected"},
+            data={"action": "rejected", "approval_id": action.approval_id},
         ).model_dump()

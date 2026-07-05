@@ -250,6 +250,29 @@ const stageNodes = computed<StageNode[]>(() => {
     })
   }
 
+  // 人在回路（HITL）场景：SQL 已生成但还在等待用户确认时，
+  // 不要把“生成 SQL 查询语句”标为已完成，而是保持 running 并合并文案，
+  // 避免用户误以为“任务完成”代表整个查询结束。
+  if (props.message.isStreaming) {
+    let waitingForApproval = false
+    for (let k = rawStages.length - 1; k >= 0; k--) {
+      const t = rawStages[k].replace(/^data:\s*/, '').trim()
+      if (/等待用户确认/.test(t)) {
+        waitingForApproval = true
+        break
+      }
+    }
+    if (waitingForApproval) {
+      for (let i = nodes.length - 1; i >= 0; i--) {
+        if (nodes[i].status === 'done' && /生成 SQL 查询语句/.test(nodes[i].text)) {
+          nodes[i].status = 'running'
+          nodes[i].text = '生成 SQL 查询语句，等待用户确认...'
+          break
+        }
+      }
+    }
+  }
+
   // 正在流式传输时，最后一个未完成节点标为 running
   if (props.message.isStreaming) {
     for (let i = nodes.length - 1; i >= 0; i--) {

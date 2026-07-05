@@ -34,13 +34,14 @@ data_agent/
 │   │   ├── routers/                 # query_router / chart_router / history_router
 │   │   └── schemas/                 # Pydantic 请求/响应模型
 │   ├── deep_agent/                  # Deep Agents 核心
-│   │   ├── agent.py                 # Agent 工厂函数
-│   │   ├── config.py                # Agent 配置（模型/turns/限流等）
-│   │   ├── prompts.py               # System Prompt 模板
-│   │   ├── tools/                   # 5 个工具（关键词/取值检索/表结构/环境信息/SQL执行）
-│   │   └── sub_agents/              # 3 个 Sub-Agent（字段召回/指标召回/SQL生成）
+│   │   ├── agent.py                 # Agent 工厂函数 + L2 中间件 + 记忆写入
+│   │   ├── config.py                # Agent 配置（模型/turns/限流/L2阈值等）
+│   │   ├── prompts.py               # System Prompt 模板（含 L2 参考指令）
+│   │   ├── tools/                   # 6 个工具（关键词/取值检索/表结构/环境信息/获取历史SQL/SQL执行）
+│   │   ├── sub_agents/              # 3 个 Sub-Agent（字段召回/指标召回/SQL生成）
+│   │   └── backends/                # MinIOBackend（长期记忆持久化）
 │   ├── services/                    # 业务服务层
-│   │   ├── query_service.py         # Deep Agent 编排 + SSE 事件映射
+│   │   ├── query_service.py         # Deep Agent 编排 + SSE 事件映射 + L2 追踪
 │   │   ├── chart_service.py         # 图表分析服务（规则引擎 + ECharts 数据生成）
 │   │   └── meta_knowledge_service.py  # 知识库构建
 │   ├── repositories/                # 数据访问层 (MySQL/Qdrant/ES)
@@ -48,7 +49,7 @@ data_agent/
 │   ├── clients/                     # 客户端管理器 (ES/Qdrant/MySQL/Embedding/LLM)
 │   ├── conf/                        # 配置加载模块
 │   ├── core/                        # 日志 / 请求上下文 / 生命周期
-│   ├── utils/                       # 工具函数（UUID 生成等）
+│   ├── utils/                       # 工具函数（l2_matcher 向量语义匹配等）
 │   └── scripts/
 │       └── build_meta_knowledge.py  # 知识库构建脚本
 ├── skills/                          # Agent 渐进式加载的行为策略
@@ -173,10 +174,24 @@ FastAPI 启动时自动检测 `web/dist/`，如果存在则直接 serve 静态�
 
 ### Deep Agent 协作模式
 
-项目使用 Deep Agents 框架，通过 **主 Agent + 3 个 Sub-Agent** 协作完成 NL2SQL 任务，并加载两个 Skills 做行为策略增强：
+项目使用 Deep Agents 框架，通过 **主 Agent + 3 个 Sub-Agent** 协作完成 NL2SQL 任务，并加载两个 Skills 做行为策略增强。查询入口有**两级缓存**加速（详见 [L1/L2 两级缓存](#l1l2-两级缓存)）：
 
 ```
 用户自然语言 query
+    │
+    ▼
+┌─── L1 精确缓存 ─────────────────────────────────────────────┐
+│   query_text 完全匹配 chat_message 表                        │
+│   ├─ 命中 → EXPLAIN 校验 → 直接执行历史 SQL (跳过 Agent)     │
+│   └─ 未命中 ↓                                                │
+└──────────────────────────────────────────────────────────────┘
+    │ (未命中)
+    ▼
+┌─── L2 语义相似度 ───────────────────────────────────────────┐
+│   程序化向量匹配 (cosine ≥ 0.75) + LLM 自主扫描双重路径       │
+│   ├─ 命中 → 历史 SQL 注入 sql-generator 作为参考             │
+│   └─ 未命中 → 正常生成                                       │
+└──────────────────────────────────────────────────────────────┘
     │
     ▼
 ┌─── 主 Agent (DeepSeek-V4-Pro) ──────────────────────────────┐
@@ -222,17 +237,42 @@ POST /api/talk/query  ← 自然语言查询（SSE 流式返回首页 20 条 + s
 | 方法 | 路径 | 用途 |
 |------|------|------|
 | POST | `/api/talk/query` | 自然语言查询（SSE 流式） |
+| POST | `/api/talk/query/approve` | 人在回路审批（execute_sql 中断确认） |
 | GET | `/api/talk/query/page` | 分页翻页 |
-| POST | `/api/talk/query/approve` | 人在回路审批（execute_sql） |
 
 **POST /api/talk/query 请求体：**
 
 ```json
 {
   "query": "上月华东区 GMV 是多少",
-  "session_id": "sess_a1b2c3"
+  "session_id": "sess_a1b2c3",
+  "disable_interrupt": false
 }
 ```
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `query` | string | 自然语言查询 |
+| `session_id` | string | 会话 ID（可选，不传则自动生成） |
+| `disable_interrupt` | bool | 是否跳过人在回路审批（默认 false，即启用审批） |
+
+**POST /api/talk/query/approve 请求体：**
+
+```json
+{
+  "approval_id": "hitl_a1b2c3d4",
+  "approved": true,
+  "reason": ""
+}
+```
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `approval_id` | string | 审批 ID（来自 SSE `approval_required` 事件） |
+| `approved` | bool | true=批准执行，false=拒绝 |
+| `reason` | string | 拒绝原因（approved=false 时填写） |
+
+> **工作流：** 查询 SSE 流中收到 `approval_required` 事件 → 前端弹窗显示 SQL → 用户点击"执行"调用 approve 接口 → Agent 恢复执行 (Command resume)。点击"取消"/关闭弹窗/30s 超时 → 自动拒绝。
 
 **SSE 响应格式：**
 
@@ -307,6 +347,10 @@ llm:              # LLM 配置
   fast_model_name   # Sub-Agent 模型（Flash）
   api_key
   temperature       # 默认 0.0（确定性输出）
+minio:            # MinIO 对象存储（长期记忆持久化）
+  endpoint          # MinIO 服务地址
+  bucket_name       # Bucket 名称（默认 data-agent）
+  memories_dir      # 记忆文件目录（默认 memories/）
 ```
 
 ### meta_config.yaml
@@ -322,20 +366,87 @@ llm:              # LLM 配置
 ### Agent 运行时配置（DeepAgentConfig）
 
 ```python
-max_turns: 20           # 最大 Agent 循环轮数
-recursion_limit: 150    # LangGraph 图执行步数上限
-interrupt_on: { "execute_sql": True }  # SQL 执行需人工审批
-recall_top_k: 5         # 向量召回结果数
-score_threshold: 0.5    # 相似度阈值
-sub_agent_max_turns: 1  # Sub-Agent 工具调用轮数上限
+max_turns: 10              # 最大 Agent 循环轮数
+recursion_limit: 150       # LangGraph 图执行步数上限
+interrupt_on: dict         # 中断配置：{"execute_sql_tool": True} 默认启用审批，{} 跳过中断
+enable_memory: True        # 长期记忆开关（MinIO 持久化）
+memory_load_enabled: True  # 加载全部历史记忆文件
+memory_sources: list       # 动态发现 MinIO 中所有 AGENTS-*.md 文件
+l2_match_threshold: 0.75   # L2 向量匹配 cosine 阈值
+recall_top_k: 5            # 向量召回结果数
+score_threshold: 0.5        # 相似度阈值
+sub_agent_max_turns: 1     # Sub-Agent 工具调用轮数上限
 ```
+
+**中断控制：**
+
+```python
+# 默认：对 execute_sql_tool 启用人在回路审批
+agent = create_nl2sql_agent()
+
+# 禁用：跳过人工审批，SQL 直接执行（测试/调试用）
+agent = create_nl2sql_agent(interrupt_on={})
+```
+
+## L1/L2 两级缓存
+
+为加速重复和相似查询，系统实现了两级缓存：
+
+```
+用户查询 →
+  ┌─ L1 精确缓存 ──────────────────────────────────────┐
+  │  query_text 完全字符串匹配 chat_message 表            │
+  │  ├─ 命中 → EXPLAIN 校验通过 → 直接执行 (跳过 Agent)  │
+  │  └─ EXPLAIN 失败 → 回退到 Agent 流程                 │
+  └─────────────────────────────────────────────────────┘
+  │ (未命中)
+  ▼
+  ┌─ L2 语义相似度 ─────────────────────────────────────┐
+  │  双重路径：                                          │
+  │  ├─ 程序化：BAAI 向量 cosine 匹配 (阈值 0.75)        │
+  │  │   SqlGeneratorLimitMiddleware 首次调用前自动注入   │
+  │  └─ LLM 自主：主 Agent 扫描 <agent_memory>          │
+  │      通过 get_sql_by_task_id 获取历史 SQL            │
+  │  命中 → 【历史参考】注入 sql-generator task 描述      │
+  └─────────────────────────────────────────────────────┘
+```
+
+**核心原则**：L1 返回结果、L2 返回参考——两者都不替代 LLM 的最终 SQL 生成权。
+
+| 特性 | L1 精确缓存 | L2 语义参考 |
+|------|-----------|-----------|
+| **匹配方式** | query_text 完全字符串相等 | BAAI/bge embedding cosine ≥ 0.75 |
+| **存储** | MySQL chat_message 表 | MinIO AGENTS-YYYY-MM-DD.md（仅存查询文本+task_id） |
+| **命中后行为** | 跳过 Agent，直接执行历史 SQL | 历史 SQL 作为参考注入 sql-generator |
+| **SSE 展示** | `命中缓存，直接执行 ✓` | `基于历史案例辅助生成 SQL` |
+| **EXPLAIN 校验** | ✅ 执行前校验，失败回退 Agent | ✅ sql-generator 最终 SQL 仍需校验 |
+| **记忆写入** | 命中时跳过 MinIO 写入（避免冗余） | 命中时跳过 MinIO 写入（已有相似记录） |
+
+**长期记忆架构**：
+- **MinIOBackend** — 实现 deepagents BackendProtocol，将 `/memories/` 虚拟文件持久化到 MinIO 对象存储
+- **CompositeBackend** — `/memories/` 路由到 MinIO，其他文件路由到 StateBackend（临时）
+- **按天分文件** — `AGENTS-YYYY-MM-DD.md`，每天独立，`_get_memory_sources()` 动态发现全部文件
+- **精简格式** — 仅存 `查询文本 | task_id`（不含完整 SQL），完整 SQL 通过 task_id 从 MySQL 查询
+- **条件写入** — `query_router` 代码级控制：L1 命中 / L2 命中 / 查询失败 → 均跳过 MinIO 写入
+- **Nl2sqlMemoryOverrideMiddleware** — 覆盖 deepagents 默认 "one-time task 不保存" 规则，NL2SQL 查询优先保存
+- **SqlGeneratorLimitMiddleware** — 首次 sql-generator 调用前自动执行 L2 向量匹配，硬限制最多 2 次调用
+
+**L2 匹配器** (`app/utils/l2_matcher.py`)：
+1. 从 MinIO 加载所有 `AGENTS-*.md` 记忆文件
+2. 解析 `查询文本 | task_id` 条目
+3. BAAI/bge-large-zh-v1.5 批量向量化 → cosine 排序
+4. 阈值过滤（默认 0.75）→ 通过 task_id 从 MySQL 获取完整 SQL
+5. 通过中间件注入到 sql-generator 的 task description
 
 ## 关键设计决策
 
 - **Deep Agents 框架** — 主 Agent + 3 个 Sub-Agent 协作，替代手动编排的 12 节点 LangGraph 图。主 Agent 用 Pro 模型推理决策，Sub-Agent 用 Flash 模型执行专项任务
+- **L1/L2 两级缓存** — L1 精确匹配直接执行（零延迟），L2 程序化向量匹配 + LLM 自主扫描双重路径提供历史参考，两级命中均抑制冗余记忆写入
 - **Skills 行为策略** — 两个 Skills（nl2sql / sql-quality）作为 Agent 渐进式加载的行为策略，定义检索决策树、字段过滤原则、SQL 生成规范、错误诊断修复流程
 - **混合检索** — 字段/指标用 Qdrant 向量搜索（语义匹配），字段取值用 ES 全文检索（精确匹配），三路并行召回
-- **SQL 安全四层防线** — sanitize_sql 清洗不可见字符 → check_non_select 拦截非 SELECT → EXPLAIN 语法校验 → 人工审批确认
+- **SQL 安全四层防线** — sanitize_sql 清洗不可见字符 → check_non_select 拦截非 SELECT → EXPLAIN 语法校验 → 人在回路审批（HumanInTheLoopMiddleware 拦截 execute_sql_tool）
+- **人在回路审批** — 基于 deepagents `HumanInTheLoopMiddleware` 实现 Agent 级别中断，`agent.get_state()` 检测暂停态 → `asyncio.Event` 等待用户决策 → `Command(resume=...)` 恢复执行。支持 `disable_interrupt` 跳过审批、30s 前端超时 + 35s 后端超时自动取消、`beforeunload` + `sendBeacon` 标签页关闭自动兜底
+- **长期记忆** — deepagents MemoryMiddleware + MinIOBackend 持久化 `/memories/AGENTS-YYYY-MM-DD.md`（按天分文件），跨 session 动态加载全量历史记忆，CompositeBackend 路由隔离持久化与临时文件
 - **默认 LIMITED 返回** — execute_sql 先 COUNT(*) 获取总数，再 LIMIT 20 返回首页数据，通过进程级缓存传递结果给 QueryService
 - **分页按需重查** — 每次分页重新 COUNT(*)，自动更新 row_count，应对底层数据变更
 - **图表纯规则引擎** — 列类型推断（NUMERIC/TIME/CATEGORY/TEXT）+ 图表判定规则，不用 LLM，结果确定
@@ -343,7 +454,6 @@ sub_agent_max_turns: 1  # Sub-Agent 工具调用轮数上限
 - **SSE 流式输出** — 整个查询过程实时推送进度，避免长时间等待
 - **对话限制在入口** — API 入口处检查消息数（10 组对话上限），超限直接 429，不消耗 Agent 资源
 - **不带 SQL 的历史** — 历史详情接口排除 sql/sql_hash 字段，防止泄露
-- **人在回路审批** — execute_sql 执行前通过 interrupt_on 机制暂停 Agent，等待用户审批确认后继续
 
 ## 前端页面
 
@@ -375,6 +485,85 @@ sub_agent_max_turns: 1  # Sub-Agent 工具调用轮数上限
 | 首页行数 | 20 条 | execute_sql 默认 LIMIT 20 |
 | 分页上限 | page_size ≤ 100 | 防止单次查询过大 |
 | task_id 有效期 | 24h（预留） | 设计完备，暂不实施 |
+
+## 人在回路 (Human-in-the-Loop)
+
+> 2026-07-04 初始实现 → 同日切到 deepagents `HumanInTheLoopMiddleware` 方案。
+
+### 实现机制
+
+使用 **deepagents 内置的 HumanInTheLoopMiddleware** 实现 Agent 级别的中断与恢复：
+
+| 组件 | 角色 |
+|------|------|
+| `HumanInTheLoopMiddleware` | 自动拦截 `execute_sql_tool`，暂停 Agent 图执行 |
+| `agent.get_state(agent_config)` | 检测 LangGraph 是否产生 pending `Interrupt` |
+| `asyncio.Event` | 在中断点等待用户决策事件 |
+| `_pending_hitl` (模块级 dict) | 中断层 ↔ 路由层通信桥梁 |
+| `Command(resume={...})` | 携带用户决策恢复 Agent 执行 |
+
+### 中断配置
+
+```python
+# config.py — 默认对 execute_sql_tool 启用中断
+interrupt_on = {"execute_sql_tool": True}
+
+# 禁用中断（测试/调试用）
+agent = create_nl2sql_agent(interrupt_on={})
+```
+
+### 中断检测与恢复流程
+
+```
+astream_events 流式执行
+    │
+    ├── 正常结束（无中断）→ 直接返回结果
+    │
+    └── agent.get_state() 检测到 Interrupt
+            │
+            ├── 提取 SQL → 发射 SSE approval_required 事件
+            │
+            ├── asyncio.Event.wait(35s) 等待用户决策
+            │       │
+            │       ├── 用户批准 → Command(resume={"decisions": [{"type": "approve"}]})
+            │       │              → Agent 恢复，继续执行 SQL
+            │       │
+            │       ├── 用户拒绝 → Command(resume={"decisions": [{"type": "reject", "message": "..."}]})
+            │       │              → Agent 恢复，跳过 SQL 执行
+            │       │
+            │       └── 35s 超时 → 自动拒绝，"用户确认超时，已取消执行"
+```
+
+### 异常断开兜底
+
+| 场景 | 处理方式 | error 内容 |
+|------|---------|-----------|
+| 弹窗等待期间关闭标签页 | `beforeunload` + `sendBeacon` 自动发送取消请求 | 异常断开，已取消执行 |
+| 后端 35s 无决策（客户端崩溃/断网） | 后端超时自动取消 | 异常断开，已取消执行 |
+| SQL 已生成但断开 | 保存 SQL + error | 异常断开，已取消执行 |
+| SQL 未生成即断开 | 只保存 error，sql_text 为空 | 异常断开，已取消执行 |
+
+> 前后端双重超时（前端 30s + 后端 35s）+ `sendBeacon` + `asyncio.shield` 多层保护，确保任何断开场景都能保存对话记录。
+
+### 已废弃方案
+
+最早的实现是将审批逻辑写在 `execute_sql_tool` 内部（工具内 `asyncio.Event` + progress_queue JSON 推送），后改为 deepagents 框架级别的 `HumanInTheLoopMiddleware` + `Command(resume=...)`，理由：
+- 框架级中断更标准，LangGraph 原生支持 state 快照与恢复
+- 工具内部方案耦合度高，难以复用
+- `get_state()` 提供统一的暂停态检测入口
+
+## SQL 生成规范
+
+### 查询维度回显
+
+**WHERE 中的每个过滤维度都必须在 SELECT 中输出**，让用户从结果中直接确认数据归属：
+
+```
+用户："统计华北地区2025年1月销售的商品、销量和销售金额"
+结果列：地区 | 月份 | 商品 | 销量 | 销售金额
+```
+
+全局汇总查询（如"全公司总GMV"）不受此规则影响。
 
 ## 测试
 

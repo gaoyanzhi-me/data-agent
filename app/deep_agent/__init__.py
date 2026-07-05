@@ -6,6 +6,7 @@
 模块结构：
 - tools/：所有 LangChain Tool 定义
 - sub_agents/：Sub-Agent 实现（隔离上下文）
+- backends/：可插拔存储后端（MinIOBackend 等）
 - prompts.py：System Prompt + Sub-Agent Prompts
 - agent.py：create_nl2sql_agent() 工厂函数
 - config.py：Agent 配置

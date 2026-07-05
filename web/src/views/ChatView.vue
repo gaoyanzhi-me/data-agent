@@ -73,15 +73,15 @@
 
 <script setup lang="ts">
 import { ref, watch, onMounted, nextTick, computed, reactive } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useChatStore } from '@/stores/chat'
-import { queryPage } from '@/api/query'
+import { queryPage, approveExecution } from '@/api/query'
 import { deleteTask } from '@/api/history'
 import SessionList from '@/components/SessionList.vue'
 import ChatMessage from '@/components/ChatMessage.vue'
 import type { ChatMessageData } from '@/components/ChatMessage.vue'
 import ChatInput from '@/components/ChatInput.vue'
-import type { QuerySSEResult, TaskDetailItem } from '@/types/api'
+import type { QuerySSEResult, TaskDetailItem, ApprovalRequired } from '@/types/api'
 import { ChatDotRound, DataLine, MagicStick } from '@element-plus/icons-vue'
 
 const store = useChatStore()
@@ -121,9 +121,9 @@ async function handleSelectSession(sessionId: string) {
         taskId: t.task_id,
         _rowCount: t.role === 'assistant' ? (t.row_count ?? 0) : 0,
       }))
-      // 并行加载所有有查询结果的 assistant 任务数据
+      // 并行加载所有有查询结果的 assistant 任务数据（跳过带 error 的，如"用户拒绝执行"）
       const assistantMsgs = messages.value.filter(
-        (m) => m.role === 'assistant' && m.taskId && (m as any)._rowCount > 0
+        (m) => m.role === 'assistant' && m.taskId && !m.error && (m as any)._rowCount > 0
       )
       await Promise.all(assistantMsgs.map((msg) => loadTaskData(msg.taskId!, msg)))
     }
@@ -133,22 +133,21 @@ async function handleSelectSession(sessionId: string) {
 }
 
 async function loadTaskData(taskId: string, targetMsg?: ChatMessageData) {
+  // 如果消息本身带 error（如用户拒绝执行），不发起请求
+  const ai = targetMsg || [...messages.value].reverse().find((m) => m.role === 'assistant')
+  if (!ai || ai.error) return
   try {
     const res = await queryPage(taskId, 1, 20)
     const pageData = res.data
-    // 优先使用指定的消息对象，否则回退到最后一个 assistant（兼容 SSE 实时场景）
-    const ai = targetMsg || [...messages.value].reverse().find((m) => m.role === 'assistant')
-    if (ai) {
-      ai.resultData = pageData.items
-      if (pageData.items.length > 0) {
-        ai.resultColumns = Object.keys(pageData.items[0])
-      }
-      ai.pageInfo = {
-        total: pageData.total,
-        page: pageData.page,
-        page_size: pageData.page_size,
-        total_pages: pageData.total_pages,
-      }
+    ai.resultData = pageData.items
+    if (pageData.items.length > 0) {
+      ai.resultColumns = Object.keys(pageData.items[0])
+    }
+    ai.pageInfo = {
+      total: pageData.total,
+      page: pageData.page,
+      page_size: pageData.page_size,
+      total_pages: pageData.total_pages,
     }
   } catch {
     // 静默失败
@@ -239,8 +238,131 @@ async function handleSend(text: string) {
 
     const decoder = new TextDecoder()
     let leftover = ''
+    let pendingApproval: ApprovalRequired | null = null
+
+    function parseSSELine(line: string) {
+      if (!line.startsWith('data: ')) return
+      const dataStr = line.slice(6).trim()
+      if (!dataStr) return
+
+      try {
+        const data = JSON.parse(dataStr)
+
+        if (data.stage) {
+          aiMsg.stage = data.stage
+          aiMsg.stages = [...(aiMsg.stages || []), data.stage]
+        } else if (data.message !== undefined) {
+          aiMsg.reasoning = (aiMsg.reasoning || '') + data.message
+        } else if (data.approval_required) {
+          // 人在回路：设置待审批标记，由外层 while 循环异步处理
+          pendingApproval = data.approval_required as ApprovalRequired
+          aiMsg.stage = '等待用户确认 SQL 执行...'
+          aiMsg.stages = [...(aiMsg.stages || []), '等待用户确认 SQL 执行...']
+        } else if (data.result) {
+          const result: QuerySSEResult = data.result
+          store.setQueryResult(result)
+          if (result.session_id && !store.currentSessionId) {
+            store.currentSessionId = result.session_id
+            store.fetchSessions()
+          }
+          aiMsg.stage = undefined
+          aiMsg.isStreaming = false
+          aiMsg.isReasoningCollapsed = true
+          aiMsg.resultData = result.result_json
+          aiMsg.taskId = result.task_id
+          if (aiMsg.resultData && aiMsg.resultData.length > 0) {
+            aiMsg.resultColumns = Object.keys(aiMsg.resultData[0])
+          }
+          aiMsg.pageInfo = {
+            total: result.page_info.total,
+            page: result.page_info.page,
+            page_size: result.page_info.page_size,
+            total_pages: Math.ceil(result.page_info.total / result.page_info.page_size) || 1,
+          }
+        } else if (data.error) {
+          aiMsg.error = data.error
+          aiMsg.isStreaming = false
+          ElMessage.error(data.error)
+        }
+      } catch {
+        // ignore
+      }
+      scrollToBottom()
+    }
 
     while (true) {
+      // 处理人在回路审批（在读取新数据前检查，避免阻塞 SSE 流）
+      if (pendingApproval) {
+        const approval: ApprovalRequired = pendingApproval
+        pendingApproval = null
+
+        // 浏览器标签页关闭/刷新时，自动发送取消请求
+        function onBeforeUnload() {
+          const blob = new Blob(
+            [JSON.stringify({ approval_id: approval.approval_id, approved: false, reason: '异常断开，已取消执行' })],
+            { type: 'application/json' }
+          )
+          navigator.sendBeacon('/api/talk/query/approve', blob)
+        }
+        window.addEventListener('beforeunload', onBeforeUnload)
+
+        // 30 秒超时倒计时（显示在 stage 文本中）
+        let countdown = 30
+        const countdownInterval = setInterval(() => {
+          countdown--
+          if (countdown >= 0) {
+            aiMsg.stage = `等待用户确认 SQL 执行...（${countdown} 秒后自动取消）`
+          }
+        }, 1000)
+
+        // 30 秒超时 Promise
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          setTimeout(() => reject(new Error('timeout')), 30000)
+        })
+
+        try {
+          await Promise.race([
+            ElMessageBox.confirm(
+              'SQL 已成功生成，是否执行：',
+              'SQL 执行确认',
+              {
+                confirmButtonText: '执行',
+                cancelButtonText: '取消',
+                type: 'warning',
+                distinguishCancelAndClose: true,
+                closeOnClickModal: false,
+                closeOnPressEscape: false,
+              }
+            ),
+            timeoutPromise,
+          ])
+          clearInterval(countdownInterval)
+          // 用户点击"执行"
+          await approveExecution({ approval_id: approval.approval_id, approved: true })
+          aiMsg.stage = '已批准，正在执行 SQL...'
+          aiMsg.stages = [...(aiMsg.stages || []), '已批准，正在执行 SQL...']
+        } catch (action: any) {
+          clearInterval(countdownInterval)
+          let reason: string
+          if (action?.message === 'timeout') {
+            ElMessageBox.close()
+            reason = '用户确认超时，已取消执行'
+          } else if (action === 'cancel') {
+            reason = '用户取消'
+          } else {
+            reason = '用户关闭弹窗，已取消执行'
+          }
+          await approveExecution({ approval_id: approval.approval_id, approved: false, reason })
+          aiMsg.stage = `SQL 执行已取消: ${reason}`
+          aiMsg.stages = [...(aiMsg.stages || []), `SQL 执行已取消: ${reason}`]
+        } finally {
+          window.removeEventListener('beforeunload', onBeforeUnload)
+        }
+        scrollToBottom()
+        // 继续 while 循环 — 后端已收到决策，将发送后续 SSE 数据
+        continue
+      }
+
       const { done, value } = await reader.read()
       if (done) {
         // 流结束后处理剩余未换行的数据
@@ -269,51 +391,6 @@ async function handleSend(text: string) {
     ElMessage.error(aiMsg.error)
   } finally {
     isStreaming.value = false
-    scrollToBottom()
-  }
-
-  function parseSSELine(line: string) {
-    if (!line.startsWith('data: ')) return
-    const dataStr = line.slice(6).trim()
-    if (!dataStr) return
-
-    try {
-      const data = JSON.parse(dataStr)
-
-      if (data.stage) {
-        aiMsg.stage = data.stage
-        aiMsg.stages = [...(aiMsg.stages || []), data.stage]
-      } else if (data.message !== undefined) {
-        aiMsg.reasoning = (aiMsg.reasoning || '') + data.message
-      } else if (data.result) {
-        const result: QuerySSEResult = data.result
-        store.setQueryResult(result)
-        if (result.session_id && !store.currentSessionId) {
-          store.currentSessionId = result.session_id
-          store.fetchSessions()
-        }
-        aiMsg.stage = undefined
-        aiMsg.isStreaming = false
-        aiMsg.isReasoningCollapsed = true
-        aiMsg.resultData = result.result_json
-        aiMsg.taskId = result.task_id
-        if (aiMsg.resultData && aiMsg.resultData.length > 0) {
-          aiMsg.resultColumns = Object.keys(aiMsg.resultData[0])
-        }
-        aiMsg.pageInfo = {
-          total: result.page_info.total,
-          page: result.page_info.page,
-          page_size: result.page_info.page_size,
-          total_pages: Math.ceil(result.page_info.total / result.page_info.page_size) || 1,
-        }
-      } else if (data.error) {
-        aiMsg.error = data.error
-        aiMsg.isStreaming = false
-        ElMessage.error(data.error)
-      }
-    } catch {
-      // ignore
-    }
     scrollToBottom()
   }
 }
