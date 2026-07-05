@@ -50,6 +50,9 @@ class DeepAgentConfig:
     recall_top_k: int = 5  # 召回结果数量上限
     score_threshold: float = 0.5  # 相似度阈值
 
+    # L2 缓存配置
+    l2_match_threshold: float = 0.75  # L2 向量匹配 cosine 阈值
+
     @classmethod
     def from_app_config(cls) -> DeepAgentConfig:
         """从 app_config 加载配置。所有 LLM 字段的类默认值已引用 _app_config。"""

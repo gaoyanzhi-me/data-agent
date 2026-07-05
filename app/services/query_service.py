@@ -23,7 +23,7 @@ from langgraph.types import Command
 
 from app.core.context import set_progress_queue, get_request_id
 from app.core.log import logger
-from app.deep_agent.agent import create_nl2sql_agent
+from app.deep_agent.agent import create_nl2sql_agent, set_l2_user_query
 from app.deep_agent.config import DeepAgentConfig
 from app.deep_agent.tools.execute_sql import get_result_cache
 from app.deep_agent.tools.get_table_schema import clear_table_schema_cache
@@ -194,6 +194,9 @@ class QueryService:
         self._used_l2_reference = False
         # 清空表结构缓存，保证每次查询都会重新拉取一次，本次查询内重复调用则命中缓存
         clear_table_schema_cache()
+
+        # 设置 L2 用户查询（供中间件使用）
+        set_l2_user_query(user_query)
 
         try:
             interrupt_on = {} if disable_interrupt else None
@@ -462,8 +465,8 @@ class QueryService:
                         logger.info("--- {} --- 开始 ---", display_name)
                         self._tool_start_times[(tool_name, run_id)] = time.time()
                         return _sse_data({"stage": display_name})
-                    # 首次调用带参考标记 → L2 缓存命中
-                    if "【历史参考】" in task_desc:
+                    # 首次调用带参考标记 → L2 缓存命中（LLM 或中间件注入）
+                    if "【历史参考】" in task_desc or "【历史参考 -" in task_desc:
                         self._used_l2_reference = True
                         logger.info("L2 参考命中: 匹配到历史查询参考示例")
                         display_name = "基于历史案例辅助生成 SQL"
