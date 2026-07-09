@@ -50,10 +50,10 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD curl -f http://localhost:8000/docs || exit 1
 
-# Gunicorn + UvicornWorker，2 个 worker（部门级规模足够）
+# Gunicorn + UvicornWorker，1 个 worker（部门级规模足够）
 # 可通过 DOCKER_WORKERS 环境变量覆盖 worker 数量
 CMD gunicorn -k uvicorn.workers.UvicornWorker \
-    -w ${DOCKER_WORKERS:-2} \
+    -w ${DOCKER_WORKERS:-1} \
     --bind 0.0.0.0:8000 \
     --access-logfile - \
     --error-logfile - \

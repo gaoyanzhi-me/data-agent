@@ -80,7 +80,7 @@
             共 {{ pageData.total }} 条，第 {{ pageData.page }}/{{ pageData.total_pages }} 页
           </span>
           <el-pagination
-            small
+            size="small"
             background
             layout="prev, pager, next"
             :total="pageData.total"
